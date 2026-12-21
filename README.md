@@ -1,0 +1,70 @@
+# Job-Fit: AI Job-Fit & Schema Extraction Pipeline
+
+An automated Streamlit web application that ingests unstructured job descriptions and candidate resumes, enforces strict schema validation using Large Language Models (LLMs), and outputs structured JSON and downloadable CSV reports.
+
+## Key Features
+* **Deterministic Structured Outputs:** Enforces strict JSON schemas using Pydantic v2 (`JobAnalysis`) and low-temperature (`0.1`) inference.
+* **Multi-Provider Portability:** Uses the OpenAI-compatible SDK to switch seamlessly between Google AI Studio (Gemini / Gemma), Groq, and OpenRouter.
+* **Skill-Gap Analysis:** Extracts required skills, nice-to-have skills, missing skills, seniority, salary range, a 1–100 match score, and a tailored 2-sentence pitch.
+* **Batch History & CSV Export:** Stores analyzed roles in session state and exports clean, pipe-delimited CSV reports via Pandas.
+
+## Project Structure
+```text
+job-fit/
+├── .env                  # Local API keys (ignored by Git)
+├── .env.example          # Template for required environment variables
+├── .gitignore            # Excludes secrets, virtual envs, and cache files
+├── requirements.txt      # Python dependencies
+├── README.md             # Project documentation & development log
+├── schema.py             # Pydantic data models for strict JSON enforcement
+└── app.py                # Streamlit UI, LLM client, and CSV export handler
+```
+
+## Quickstart (Local Setup)
+
+1. **Clone the repository**
+   ```bash
+   git clone https://github.com<your-username>/job-fit.git
+   cd job-fit
+   ```
+
+2. **Create and activate a virtual environment**
+   ```bash
+   python -m venv venv
+   # Windows:
+   venv\Scripts\activate
+   # macOS/Linux:
+   source venv/bin/activate
+   ```
+
+3. **Install dependencies**
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+4. **Configure environment variables**
+   ```bash
+   cp .env.example .env
+   ```
+   Open `.env` and add your free API key from Google AI Studio, Groq, or OpenRouter.
+
+5. **Run the app**
+   ```bash
+   streamlit run app.py
+   ```
+
+## Deployment (Streamlit Community Cloud)
+1. Push your code to GitHub (verify `.env` is not tracked).
+2. Sign in at [share.streamlit.io](https://streamlit.io) and select the `job-fit` repository (`app.py`).
+3. Open **Advanced settings -> Secrets** and add your key in TOML format:
+   ```toml
+   GEMINI_API_KEY = "your_api_key_here"
+   ```
+4. Click **Deploy**.
+
+---
+
+## Development Log
+* **Stage 1 – Repo & Core Pipeline (Current):** Initialized `job-fit` repository, defined `JobAnalysis` Pydantic schema, built Streamlit UI with multi-provider support and CSV export.
+* **Stage 2 – Refactor & Modularization (Planned):** Separate LLM client logic into `analyzer.py` and add unit/eval tests.
+* **Stage 3 – URL Scraping & Batch Mode (Planned):** Add job URL ingestion and multi-posting ranking.

@@ -3,7 +3,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from analyzer import PROVIDERS, analyze_job, compute_cache_key, get_api_key
-from parsers import extract_text_from_pdf, redact_pii, sanitize_csv_cell
+from parsers import compute_lexical_overlap, extract_text_from_pdf, redact_pii, sanitize_csv_cell
 
 load_dotenv()
 
@@ -50,6 +50,19 @@ with st.sidebar:
         help="Masks personal contact details before sending text to external LLM APIs.",
     )
     show_raw_json = st.checkbox("Show raw validated JSON", value=False)
+
+    min_lexical_overlap = st.slider(
+        "Pre-LLM Lexical Gate (%)",
+        min_value=0,
+        max_value=30,
+        value=8,
+        help="Skips LLM API calls if baseline keyword overlap is below this threshold (0 = disabled).",
+    )
+    force_llm_override = st.checkbox(
+        "Bypass lexical gate (force LLM call)",
+        value=False,
+    )
+
 
     if st.session_state.history or st.session_state.cache:
         if st.button("Clear History & Cache", use_container_width=True):
@@ -105,6 +118,16 @@ if st.button("Analyze Fit", type="primary"):
         st.warning("Please provide both a resume and a job description.")
     else:
         prepared_resume = redact_pii(resume_text) if auto_redact_pii else resume_text
+        overlap_score, shared_terms = compute_lexical_overlap(prepared_resume, job_text)
+        if overlap_score < min_lexical_overlap and not force_llm_override:
+            st.warning(
+                f"**Pre-LLM Gate Triggered (`0` tokens used):** Baseline technical keyword overlap is "
+                f"**{overlap_score}%** (threshold: **{min_lexical_overlap}%**). "
+                f"Shared terms: `{', '.join(shared_terms) or 'None'}`. "
+                "Enable **Bypass lexical gate** in the sidebar to force full LLM analysis."
+            )
+            st.stop()
+
         cache_key = compute_cache_key(prepared_resume, job_text, provider_name, model)
 
         if cache_key in st.session_state.cache:

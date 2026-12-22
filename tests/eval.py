@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from analyzer import PROVIDERS, analyze_job, get_api_key
-from parsers import redact_pii, sanitize_csv_cell
+from parsers import compute_lexical_overlap, redact_pii, sanitize_csv_cell
 
 load_dotenv()
 
@@ -59,6 +59,10 @@ TEST_CASES = [
 def run_security_unit_checks() -> None:
     sample_pii = "Jane Doe | jane.doe@example.com | +1 (555) 234-5678 | 123 Main Street"
     scrubbed = redact_pii(sample_pii)
+    low_score, _ = compute_lexical_overlap("Python FastAPI Docker Postgres", "Registered Nurse ICU Pediatric Care")
+    high_score, _ = compute_lexical_overlap("Python FastAPI Docker Postgres", "Python FastAPI Backend Engineer")
+    
+    assert low_score < 8 and high_score > low_score, f"Lexical gate failed: low={low_score}, high={high_score}"
     assert "[REDACTED_EMAIL]" in scrubbed, "Email redaction failed"
     assert "[REDACTED_PHONE]" in scrubbed, "Phone redaction failed"
     assert "[REDACTED_ADDRESS]" in scrubbed, "Address redaction failed"

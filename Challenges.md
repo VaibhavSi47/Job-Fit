@@ -51,6 +51,12 @@ This document tracks architectural bottlenecks, security risks, and reliability 
   1. Added `APIStatusError` handling for HTTP `429` and `503` errors.
   2. Implemented automatic multi-provider failover to **Groq (`openai/gpt-oss-120b`)** whenever `GROQ_API_KEY` is configured in `.env` or `st.secrets`, surfacing failover telemetry in the UI.
 
+### Issue 10: Unnecessary Token Burn on Off-Domain Job Postings
+* **Stage Identified:** Stage 9 (Tiered Inference Optimization)
+* **Severity:** Low-Medium (Quota & Latency Efficiency)
+* **Root Cause:** Sending completely unrelated resumes and job descriptions directly to LLM APIs consumed free-tier rate limits and added 5–10s latency for obvious non-matches.
+* **Applied Solution (`parsers.py` & `app.py`):** Implemented a zero-dependency `<2ms` lexical overlap gate with a configurable sidebar threshold and manual override toggle.
+
 ---
 
 ## Stage 4: Prompt Injection Sandboxing, Rubric Scoring & API Resilience

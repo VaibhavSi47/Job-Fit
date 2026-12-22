@@ -90,4 +90,5 @@ job-fit/
 * **Stage 6 – Production Cloud Deployment:** Deployed live to Streamlit Community Cloud (`https://streamlit.app`) with managed secrets and end-to-end verification.
 * **Stage 7 – Automated GitHub Actions CI/CD Eval Gate (Current):** Added `.github/workflows/eval.yml` to enforce deterministic PII/CSV unit checks on every commit and live golden-dataset LLM evals on pull requests.
 * **Stage 8 – Single-Pass ATS Resume Bullet Rewrites (Current):** Extended `JobAnalysis` with grounded `resume_bullet_rewrites` inside the existing single-pass LLM schema call ($0 extra token round-trips) and updated `tests/eval.py` + `app.py`.
+* **Stage 9 – Tiered Inference & Pre-LLM Lexical Gate (Current):** Added `<2ms` deterministic keyword overlap gating (`parsers.py`) to short-circuit off-domain postings at `0` token cost before invoking external LLM providers.
 

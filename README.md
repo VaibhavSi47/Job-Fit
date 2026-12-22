@@ -1,86 +1,88 @@
-# Job-Fit: AI Job-Fit & Schema Extraction Pipeline
+# AI Job-Fit & Schema Extraction Pipeline
 
-An automated Streamlit web application that ingests unstructured job descriptions and candidate resumes (via PDF upload or raw text), enforces strict schema validation using Large Language Models (LLMs), and outputs structured JSON and downloadable CSV reports.
+**Live App:** [https://streamlit.app](https://streamlit.app)
+
+A production-ready LLM structured extraction and job-fit evaluation pipeline built with **Python**, **Pydantic v2**, **Streamlit**, and OpenAI-compatible multi-provider routing (**Google Gemini** with automatic **Groq** failover).
+
+Instead of unstructured chatbot prose, this application enforces strict typed JSON schemas, dynamically calibrates scoring rubrics across engineering archetypes (`SDE`, `AI/ML`, `Data Engineering`, `Cloud/SRE`, `Forward-Deployed Engineering`), masks personal identifiable information (PII), caches identical requests via SHA-256, and exports sanitized CSVs for job tracking.
+
+---
 
 ## Key Features
-* **PDF Resume Parsing:** Extracts text from multi-page PDF resumes (`parsers.py` via `pypdf`) with an editable preview so users can redact personal details before inference.
-* **Deterministic Structured Outputs:** Enforces strict JSON schemas using Pydantic v2 (`JobAnalysis`) and low-temperature (`0.1`) inference.
-* **Multi-Provider Portability:** Uses the OpenAI-compatible SDK to switch seamlessly between Google AI Studio (Gemini / Gemma), Groq, and OpenRouter.
-* **Skill-Gap Analysis:** Extracts required skills, nice-to-have skills, missing skills, seniority, salary range, a 1–100 match score, and a tailored 2-sentence pitch.
-* **Automated Prompt Evals:** Includes a golden-dataset evaluation suite (`tests/eval.py`) to verify schema integrity and score calibration across models.
-* **Batch History & CSV Export:** Stores analyzed roles in session state and exports clean, pipe-delimited CSV reports via Pandas.
+
+* **Strict Pydantic v2 Structured Outputs:** Extracts `role_title`, `job_family`, `seniority`, `salary_range`, `required_skills`, `nice_to_have_skills`, `missing_skills`, `score_reasoning`, `match_score`, and a 2-sentence `tailored_pitch`.
+* **Dynamic Role & Domain Calibration:** Routes scoring criteria automatically based on the detected `job_family` while normalizing equivalent technical terms (e.g., `Postgres` == `PostgreSQL`, `K8s` == `Kubernetes`).
+* **Multi-Provider Resilience & Automatic Failover:** Supports **Gemini (AI Studio)**, **Groq**, and **OpenRouter**, automatically failing over to Groq when primary free-tier endpoints return HTTP `429` or `503` spikes.
+* **Privacy & Security Hardening:**
+  * **Auto PII Redaction:** Regex-masks emails, phone numbers, and street addresses before external API transmission.
+  * **Prompt-Injection Sandboxing:** Wraps untrusted resume and job posting inputs in `<resume>` and `<job_description>` XML boundaries with input length truncation (`15,000` chars).
+  * **CSV Formula-Injection Sanitization:** Neutralizes spreadsheet payload prefixes (`=`, `+`, `-`, `@`) prior to `.csv` export.
+* **SHA-256 Request Caching:** Deduplicates identical `(provider, model, resume, job)` submissions in `0.00s` with `0` tokens consumed.
+* **Automated CI & Golden-Dataset Evals:** GitHub Actions CI runs deterministic security unit checks on push and live LLM regression evals (`tests/eval.py`) on pull requests.
+
+---
 
 ## Project Structure
+
 ```text
 job-fit/
-├── .env                  # Local API keys (ignored by Git)
-├── .env.example          # Template for required environment variables
-├── .gitignore            # Excludes secrets, virtual envs, and cache files
-├── requirements.txt      # Python dependencies
-├── README.md             # Project documentation & development log
-├── schema.py             # Pydantic data models for strict JSON enforcement
-├── analyzer.py           # Decoupled LLM client, system prompt, and provider config
-├── parsers.py            # PDF resume text extraction helper
-├── app.py                # Streamlit UI and CSV export handler
-└── tests/
-    └── eval.py           # Automated golden-dataset evaluation script
+├── .github/
+│   └── workflows/
+│       └── eval.yml         # GitHub Actions CI (security unit tests + golden LLM evals)
+├── tests/
+│   └── eval.py              # Security unit checks & golden-dataset regression test suite
+├── analyzer.py              # Multi-provider LLM client, dynamic prompt, SHA-256 hash & Groq failover
+├── app.py                   # Streamlit web UI, PDF/text ingestion, session caching & CSV export
+├── parsers.py               # PDF text extraction (pypdf), regex PII redaction & CSV cell sanitization
+├── schema.py                # Pydantic v2 JobAnalysis schema with rubric-anchored field ordering
+├── Challenges.md            # Engineering audit log of issues, vulnerabilities & applied fixes
+├── requirements.txt         # Pinned Python dependencies
+├── .env.example             # Environment variable template
+├── .gitignore               # Excludes .env, venv, __pycache__, and local artifacts
+└── README.md                # Project documentation & development log
 ```
 
-## Quickstart (Local Setup)
+---
 
-1. **Clone the repository**
+## Local Setup & Usage
+
+1. **Clone the repository and create a virtual environment:**
    ```bash
    git clone https://github.com<your-username>/job-fit.git
    cd job-fit
-   ```
-
-2. **Create and activate a virtual environment**
-   ```bash
    python -m venv venv
-   # Windows:
-   venv\Scripts\activate
-   # macOS/Linux:
-   source venv/bin/activate
-   ```
-
-3. **Install dependencies**
-   ```bash
+   source venv/bin/activate        # On Windows: venv\Scripts\activate
    pip install -r requirements.txt
    ```
 
-4. **Configure environment variables**
+2. **Configure API keys:**
    ```bash
    cp .env.example .env
    ```
-   Open `.env` and add your free API key from Google AI Studio, Groq, or OpenRouter.
-
-5. **Run automated prompt evaluations**
-   ```bash
-   python tests/eval.py
+   Add at least one API key in `.env`:
+   ```env
+   GEMINI_API_KEY="your_google_ai_studio_key"
+   GROQ_API_KEY="your_groq_key_for_automatic_failover"
    ```
 
-6. **Run the app**
+3. **Run the Streamlit application:**
    ```bash
    streamlit run app.py
    ```
 
-## Deployment (Streamlit Community Cloud)
-1. Push your code to GitHub (verify `.env` is not tracked).
-2. Sign in at [share.streamlit.io](https://streamlit.io) and select the `job-fit` repository (`app.py`).
-3. Open **Advanced settings -> Secrets** and add your key in TOML format:
-   ```toml
-   GEMINI_API_KEY = "your_api_key_here"
+4. **Run the evaluation & security test suite:**
+   ```bash
+   python tests/eval.py
    ```
-4. Click **Deploy**.
 
 ---
 
 ## Development Log
-* **Stage 1 – Repo & Core Pipeline:** Initialized `job-fit` repository, defined `JobAnalysis` Pydantic schema, built Streamlit UI with multi-provider support and CSV export.
-* **Stage 2 – Refactor & Automated Evals:** Decoupled LLM extraction logic into `analyzer.py` and added golden-dataset evaluation tests in `tests/eval.py`.
-* **Stage 3 – PDF Resume Upload (Current):** Added `parsers.py` (`pypdf`) for PDF resume extraction, fixed local `st.secrets` fallback, and added editable text preview before analysis.
-* **Stage 4 – Hardening, Guardrails & Observability (Current):** Created `Challenges.md` to track security/reliability fixes; added XML prompt-injection sandboxing, Chain-of-Thought `score_reasoning` rubric anchoring, client retries/timeouts, and latency/token telemetry.
-* **Stage 5 – Privacy, CSV Hardening, Caching & Dynamic Role Calibration (Current):** Added automatic regex PII redaction (`parsers.py`), CSV formula-injection sanitization, SHA-256 request caching, and dynamic `job_family` classification + skill synonym normalization across SDE, AI, DE, Cloud, and FDE roles; documented all findings in `Challenges.md`.
 
-**Stage 6 – Production Cloud Deployment & Multi-Provider Failover (Current):** Deployed live to Streamlit Community Cloud (`https://jb-fit-ai.streamlit.app/`) with managed secrets, automatic Groq failover on HTTP `429`/`503` spikes, regex PII redaction, SHA-256 caching, and sanitized CSV batch exports.
-
+* **Stage 1 – Core Schema & OpenAI-Compatible Extraction:** Built initial `JobAnalysis` Pydantic model and single-file extraction script targeting OpenAI-compatible endpoints.
+* **Stage 2 – Interactive Streamlit UI & Batch CSV Export:** Added side-by-side resume/job inputs, session history tracking, and CSV export functionality.
+* **Stage 3 – Modular Architecture, PDF Ingestion & Evals:** Refactored into `schema.py`, `parsers.py`, `analyzer.py`, and `app.py`; added `pypdf` resume extraction, multi-provider dropdown support, and `tests/eval.py`.
+* **Stage 4 – Security Sandboxing, Rubric Calibration & Observability:** Added `<resume>` / `<job_description>` XML injection boundaries, `15,000`-char truncation, Chain-of-Thought `score_reasoning` before `match_score`, SDK timeouts/retries, and latency/token telemetry; initialized `Challenges.md`.
+* **Stage 5 – Privacy, CSV Hardening, Caching & Multi-Provider Failover:** Implemented automatic regex PII redaction (`parsers.py`), CSV formula-injection sanitization, SHA-256 request caching, dynamic `job_family` role routing with canonical skill normalization, `Unknown` seniority grounding, and automatic Groq failover on HTTP `429`/`503` overloads.
+* **Stage 6 – Production Cloud Deployment:** Deployed live to Streamlit Community Cloud (`https://streamlit.app`) with managed secrets and end-to-end verification.
+* **Stage 7 – Automated GitHub Actions CI/CD Eval Gate (Current):** Added `.github/workflows/eval.yml` to enforce deterministic PII/CSV unit checks on every commit and live golden-dataset LLM evals on pull requests.

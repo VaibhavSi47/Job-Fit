@@ -1,6 +1,6 @@
 # AI Job-Fit & Schema Extraction Pipeline
 
-**Live App:** [https://streamlit.app](https://streamlit.app)
+**Live App:** [https://streamlit.app](https://jb-fit-ai.streamlit.app/)
 
 A production-ready LLM structured extraction and job-fit evaluation pipeline built with **Python**, **Pydantic v2**, **Streamlit**, and OpenAI-compatible multi-provider routing (**Google Gemini** with automatic **Groq** failover).
 

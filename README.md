@@ -6,6 +6,7 @@ An automated Streamlit web application that ingests unstructured job description
 * **Deterministic Structured Outputs:** Enforces strict JSON schemas using Pydantic v2 (`JobAnalysis`) and low-temperature (`0.1`) inference.
 * **Multi-Provider Portability:** Uses the OpenAI-compatible SDK to switch seamlessly between Google AI Studio (Gemini / Gemma), Groq, and OpenRouter.
 * **Skill-Gap Analysis:** Extracts required skills, nice-to-have skills, missing skills, seniority, salary range, a 1–100 match score, and a tailored 2-sentence pitch.
+* **Automated Prompt Evals:** Includes a golden-dataset evaluation suite (`tests/eval.py`) to verify schema integrity and score calibration across models.
 * **Batch History & CSV Export:** Stores analyzed roles in session state and exports clean, pipe-delimited CSV reports via Pandas.
 
 ## Project Structure
@@ -17,7 +18,10 @@ job-fit/
 ├── requirements.txt      # Python dependencies
 ├── README.md             # Project documentation & development log
 ├── schema.py             # Pydantic data models for strict JSON enforcement
-└── app.py                # Streamlit UI, LLM client, and CSV export handler
+├── analyzer.py           # Decoupled LLM client, system prompt, and provider config
+├── app.py                # Streamlit UI and CSV export handler
+└── tests/
+    └── eval.py           # Automated golden-dataset evaluation script
 ```
 
 ## Quickstart (Local Setup)
@@ -48,7 +52,12 @@ job-fit/
    ```
    Open `.env` and add your free API key from Google AI Studio, Groq, or OpenRouter.
 
-5. **Run the app**
+5. **Run automated prompt evaluations**
+   ```bash
+   python tests/eval.py
+   ```
+
+6. **Run the app**
    ```bash
    streamlit run app.py
    ```
@@ -65,6 +74,6 @@ job-fit/
 ---
 
 ## Development Log
-* **Stage 1 – Repo & Core Pipeline (Current):** Initialized `job-fit` repository, defined `JobAnalysis` Pydantic schema, built Streamlit UI with multi-provider support and CSV export.
-* **Stage 2 – Refactor & Modularization (Planned):** Separate LLM client logic into `analyzer.py` and add unit/eval tests.
+* **Stage 1 – Repo & Core Pipeline:** Initialized `job-fit` repository, defined `JobAnalysis` Pydantic schema, built Streamlit UI with multi-provider support and CSV export.
+* **Stage 2 – Refactor & Automated Evals (Current):** Decoupled LLM extraction logic into `analyzer.py` and added golden-dataset evaluation tests in `tests/eval.py`.
 * **Stage 3 – URL Scraping & Batch Mode (Planned):** Add job URL ingestion and multi-posting ranking.

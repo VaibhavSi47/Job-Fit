@@ -37,6 +37,12 @@ This document tracks architectural bottlenecks, security risks, and reliability 
   1. Added a dynamic `job_family` routing field to `JobAnalysis` so the LLM classifies the primary engineering track before scoring.
   2. Upgraded `SYSTEM_PROMPT` with conditional weighting lenses for SDE, AI/ML, DE, Cloud/SRE, FDE, and arbitrary tech roles, plus explicit canonical skill-normalization rules.
 
+### Issue 8: Silent Seniority Hallucination on Unspecified Postings
+* **Stage Identified:** Stage 5 (Automated Golden-Dataset Eval Run)
+* **Severity:** Low-Medium (Extraction Grounding)
+* **Root Cause:** When a job posting omitted explicit level titles or years of experience (e.g., *"Forward-Deployed AI Engineer"*), the LLM defaulted to guessing `"Mid-Level"` instead of `"Unknown"`.
+* **Applied Solution (`analyzer.py`):** Added an explicit negative-constraint rule in `SYSTEM_PROMPT` requiring `seniority = "Unknown"` unless level keywords or experience years are explicitly stated in `<job_description>`.
+
 ---
 
 ## Stage 4: Prompt Injection Sandboxing, Rubric Scoring & API Resilience

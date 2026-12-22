@@ -82,5 +82,5 @@ job-fit/
 * **Stage 4 – Hardening, Guardrails & Observability (Current):** Created `Challenges.md` to track security/reliability fixes; added XML prompt-injection sandboxing, Chain-of-Thought `score_reasoning` rubric anchoring, client retries/timeouts, and latency/token telemetry.
 * **Stage 5 – Privacy, CSV Hardening, Caching & Dynamic Role Calibration (Current):** Added automatic regex PII redaction (`parsers.py`), CSV formula-injection sanitization, SHA-256 request caching, and dynamic `job_family` classification + skill synonym normalization across SDE, AI, DE, Cloud, and FDE roles; documented all findings in `Challenges.md`.
 
+**Stage 6 – Production Cloud Deployment & Multi-Provider Failover (Current):** Deployed live to Streamlit Community Cloud (`https://jb-fit-ai.streamlit.app/`) with managed secrets, automatic Groq failover on HTTP `429`/`503` spikes, regex PII redaction, SHA-256 caching, and sanitized CSV batch exports.
 
-* **Stage Final – Deployment & Live Demo (Planned):** Deploy to Streamlit Community Cloud and add live demo link + screenshots to `README.md`.

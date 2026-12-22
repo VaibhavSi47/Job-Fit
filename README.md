@@ -1,8 +1,9 @@
 # Job-Fit: AI Job-Fit & Schema Extraction Pipeline
 
-An automated Streamlit web application that ingests unstructured job descriptions and candidate resumes, enforces strict schema validation using Large Language Models (LLMs), and outputs structured JSON and downloadable CSV reports.
+An automated Streamlit web application that ingests unstructured job descriptions and candidate resumes (via PDF upload or raw text), enforces strict schema validation using Large Language Models (LLMs), and outputs structured JSON and downloadable CSV reports.
 
 ## Key Features
+* **PDF Resume Parsing:** Extracts text from multi-page PDF resumes (`parsers.py` via `pypdf`) with an editable preview so users can redact personal details before inference.
 * **Deterministic Structured Outputs:** Enforces strict JSON schemas using Pydantic v2 (`JobAnalysis`) and low-temperature (`0.1`) inference.
 * **Multi-Provider Portability:** Uses the OpenAI-compatible SDK to switch seamlessly between Google AI Studio (Gemini / Gemma), Groq, and OpenRouter.
 * **Skill-Gap Analysis:** Extracts required skills, nice-to-have skills, missing skills, seniority, salary range, a 1–100 match score, and a tailored 2-sentence pitch.
@@ -19,6 +20,7 @@ job-fit/
 ├── README.md             # Project documentation & development log
 ├── schema.py             # Pydantic data models for strict JSON enforcement
 ├── analyzer.py           # Decoupled LLM client, system prompt, and provider config
+├── parsers.py            # PDF resume text extraction helper
 ├── app.py                # Streamlit UI and CSV export handler
 └── tests/
     └── eval.py           # Automated golden-dataset evaluation script
@@ -75,5 +77,6 @@ job-fit/
 
 ## Development Log
 * **Stage 1 – Repo & Core Pipeline:** Initialized `job-fit` repository, defined `JobAnalysis` Pydantic schema, built Streamlit UI with multi-provider support and CSV export.
-* **Stage 2 – Refactor & Automated Evals (Current):** Decoupled LLM extraction logic into `analyzer.py` and added golden-dataset evaluation tests in `tests/eval.py`.
-* **Stage 3 – URL Scraping & Batch Mode (Planned):** Add job URL ingestion and multi-posting ranking.
+* **Stage 2 – Refactor & Automated Evals:** Decoupled LLM extraction logic into `analyzer.py` and added golden-dataset evaluation tests in `tests/eval.py`.
+* **Stage 3 – PDF Resume Upload (Current):** Added `parsers.py` (`pypdf`) for PDF resume extraction, fixed local `st.secrets` fallback, and added editable text preview before analysis.
+* **Stage 4 – Deployment & Live Demo (Planned):** Deploy to Streamlit Community Cloud and add live demo link + screenshots to `README.md`.

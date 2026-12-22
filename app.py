@@ -3,6 +3,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from analyzer import PROVIDERS, analyze_job, get_api_key
+from parsers import extract_text_from_pdf
 
 load_dotenv()
 
@@ -17,8 +18,8 @@ if "history" not in st.session_state:
 
 st.title("AI Job-Fit & Schema Extraction Pipeline")
 st.caption(
-    "Paste a resume and job posting to extract strict Pydantic-validated JSON, "
-    "score fit, and export results to CSV."
+    "Upload a PDF resume (or paste text) and a job posting to extract strict "
+    "Pydantic-validated JSON, score fit, and export results to CSV."
 )
 
 with st.sidebar:
@@ -26,7 +27,12 @@ with st.sidebar:
     provider_name = st.selectbox("API Provider", list(PROVIDERS.keys()))
     provider = PROVIDERS[provider_name]
 
-    default_key = get_api_key(provider_name, dict(st.secrets))
+    try:
+        secrets_dict = dict(st.secrets)
+    except Exception:
+        secrets_dict = {}
+
+    default_key = get_api_key(provider_name, secrets_dict)
     api_key = st.text_input(
         f"{provider['env_key']}",
         value=default_key,
@@ -42,16 +48,40 @@ with st.sidebar:
             st.rerun()
 
 col1, col2 = st.columns(2)
+
 with col1:
-    resume_text = st.text_area(
-        "Candidate Resume (anonymized)",
-        height=260,
-        placeholder="Paste your skills, roles, and projects here...",
+    resume_mode = st.radio(
+        "Resume Input Method",
+        ["Upload PDF", "Paste Text"],
+        horizontal=True,
     )
+    extracted_resume = ""
+
+    if resume_mode == "Upload PDF":
+        uploaded_file = st.file_uploader(
+            "Upload Resume (.pdf)",
+            type=["pdf"],
+            help="Text-based PDFs only. Remove sensitive personal details before analyzing.",
+        )
+        if uploaded_file is not None:
+            try:
+                extracted_resume = extract_text_from_pdf(uploaded_file.getvalue())
+                st.success(f"Extracted {len(extracted_resume)} characters from {uploaded_file.name}")
+            except Exception as exc:
+                st.error(str(exc))
+
+    resume_text = st.text_area(
+        "Candidate Resume (review & remove personal contact info)",
+        value=extracted_resume,
+        height=230,
+        placeholder="Upload a PDF above or paste your skills, roles, and projects here...",
+    )
+
 with col2:
+    st.markdown("**Job Posting**")
     job_text = st.text_area(
         "Job Description",
-        height=260,
+        height=295,
         placeholder="Paste the job posting text here...",
     )
 
@@ -59,7 +89,7 @@ if st.button("Analyze Fit", type="primary"):
     if not api_key.strip():
         st.error("Add an API key in the sidebar, .env, or Streamlit Secrets first.")
     elif not resume_text.strip() or not job_text.strip():
-        st.warning("Please paste both a resume and a job description.")
+        st.warning("Please provide both a resume and a job description.")
     else:
         with st.spinner("Extracting and validating schema..."):
             try:

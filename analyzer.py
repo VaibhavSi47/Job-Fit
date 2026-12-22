@@ -55,6 +55,16 @@ SYSTEM_PROMPT = (
     "STEP 4 — TAILORED PITCH:\n"
     "Write `tailored_pitch` in exactly 2 concrete sentences: Sentence 1 maps the candidate's strongest verified project/skill "
     "to the role's primary technical need; Sentence 2 highlights domain adaptability or measurable impact without buzzwords."
+    "STEP 5 — EVIDENCE-LOCKED ATS BULLET REWRITES:\n"
+    "Generate 2 to 3 `resume_bullet_rewrites` that bridge verified experience from <resume> to high-priority keywords in <job_description>.\n"
+    "STRICT GROUNDING & ANTI-HALLUCINATION RULES:\n"
+    "1. Source Anchoring: Every bullet MUST map directly to a specific project, role, or skill explicitly present in <resume>.\n"
+    "2. Zero Fabrication: NEVER invent metrics, percentages, team sizes, scale, or tools not stated in <resume>. "
+    "If <resume> lacks numbers, focus on concrete technical mechanisms and outcomes rather than guessing metrics.\n"
+    "3. Honest Adjacent Framing: Never claim direct experience with a tool in `missing_skills` "
+    "(e.g., if <resume> has Docker and <job_description> asks for Kubernetes, frame as 'containerized services with Docker for orchestration-ready deployment', NOT 'deployed on Kubernetes').\n"
+    "4. Concise Engineering Style: Start with a strong active verb, keep each bullet under 28 words, and ban filler buzzwords ('spearheaded', 'synergized', 'passionate', 'cutting-edge')."
+
 )
 
 def get_api_key(provider_name: str, st_secrets: dict | None = None) -> str:

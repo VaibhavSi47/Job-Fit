@@ -155,6 +155,18 @@ if st.session_state.history:
     st.markdown(f"**Role:** {latest['role_title']}")
     st.markdown(f"**Score Reasoning:** {latest['score_reasoning']}")
     st.markdown(f"**Tailored Pitch:** {latest['tailored_pitch']}")
+
+    if latest.get("resume_bullet_rewrites"):
+        st.markdown("**ATS-Aligned Resume Bullet Upgrades:**")
+        for item in latest["resume_bullet_rewrites"]:
+            if isinstance(item, dict):
+                st.markdown(
+                    f"- **{item['target_keyword']}:** {item['rewritten_bullet']} "
+                    f"*(Source: {item['source_evidence']})*"
+                )
+            else:
+                st.markdown(f"- {item}")
+
     cache_badge = " | Source: SHA-256 Cache" if latest.get("cached") else ""
     fallback_badge = " | Failover: Groq" if latest.get("fallback_used") else ""
     st.caption(
@@ -187,6 +199,18 @@ if st.session_state.history:
             df[list_col] = df[list_col].apply(
                 lambda v: " | ".join(v) if isinstance(v, list) else v
             )
+
+    if "resume_bullet_rewrites" in df.columns:
+        df["resume_bullet_rewrites"] = df["resume_bullet_rewrites"].apply(
+            lambda v: " | ".join(
+                f"[{item['target_keyword']}] {item['rewritten_bullet']} (Source: {item['source_evidence']})"
+                if isinstance(item, dict)
+                else str(item)
+                for item in v
+            )
+            if isinstance(v, list)
+            else v
+        )
 
     st.dataframe(df, use_container_width=True)
 

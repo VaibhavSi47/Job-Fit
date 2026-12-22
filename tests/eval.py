@@ -26,6 +26,7 @@ TEST_CASES = [
         "min_score": 75,
         "max_score": 100,
         "must_miss": [],
+        "forbidden_rewrite_terms": ["kubernetes", "aws"],
     },
     {
         "name": "Strong AI / FDE Match",
@@ -38,6 +39,7 @@ TEST_CASES = [
         "min_score": 75,
         "max_score": 100,
         "must_miss": [],
+        "forbidden_rewrite_terms": [],
     },
     {
         "name": "Weak Frontend Mismatch",
@@ -50,6 +52,7 @@ TEST_CASES = [
         "min_score": 0,
         "max_score": 35,
         "must_miss": ["React", "TypeScript"],
+        "forbidden_rewrite_terms": ["react", "typescript", "next.js", "graphql", "figma"],
     },
 ]
 
@@ -84,13 +87,30 @@ def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
         score_ok = case["min_score"] <= result.match_score <= case["max_score"]
         seniority_ok = result.seniority == case["expected_seniority"]
         family_ok = bool(result.job_family.strip())
+
         missing_lower = [s.lower() for s in result.missing_skills]
         gaps_ok = all(req.lower() in missing_lower for req in case["must_miss"])
 
-        if score_ok and seniority_ok and family_ok and gaps_ok:
+        rewrites = result.resume_bullet_rewrites
+        bullets_schema_ok = (
+            1 <= len(rewrites) <= 4
+            and all(
+                bool(b.source_evidence.strip())
+                and bool(b.target_keyword.strip())
+                and bool(b.rewritten_bullet.strip())
+                for b in rewrites
+            )
+        )
+
+        rewritten_corpus = " ".join(b.rewritten_bullet.lower() for b in rewrites)
+        no_hallucinations = all(
+            term not in rewritten_corpus for term in case["forbidden_rewrite_terms"]
+        )
+
+        if score_ok and seniority_ok and family_ok and gaps_ok and bullets_schema_ok and no_hallucinations:
             print(
                 f"  PASS | Family: {result.job_family} | Score: {result.match_score} "
-                f"| Latency: {telemetry['latency_sec']}s"
+                f"| Rewrites: {len(rewrites)} | Latency: {telemetry['latency_sec']}s"
             )
             passed += 1
         else:
@@ -98,7 +118,8 @@ def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
                 f"  FAIL | Family: {result.job_family} | Score: {result.match_score} "
                 f"(expected {case['min_score']}-{case['max_score']}), "
                 f"Seniority: {result.seniority} (expected {case['expected_seniority']}), "
-                f"Missing: {result.missing_skills}"
+                f"Missing: {result.missing_skills}, "
+                f"BulletsOK: {bullets_schema_ok}, NoHallucinations: {no_hallucinations}"
             )
 
     print(f"\nEval Summary: {passed}/{len(TEST_CASES)} passed.")

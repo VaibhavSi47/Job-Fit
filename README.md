@@ -1,5 +1,8 @@
 # AI Job-Fit & Schema Extraction Pipeline
 
+[![Eval & Security CI](https://github.com)](https://github.com)
+[![Live App](https://shields.io)](https://streamlit.app)
+
 **Live App:** [https://streamlit.app](https://jb-fit-ai.streamlit.app/)
 
 A production-ready LLM structured extraction and job-fit evaluation pipeline built with **Python**, **Pydantic v2**, **Streamlit**, and OpenAI-compatible multi-provider routing (**Google Gemini** with automatic **Groq** failover).
@@ -86,3 +89,5 @@ job-fit/
 * **Stage 5 – Privacy, CSV Hardening, Caching & Multi-Provider Failover:** Implemented automatic regex PII redaction (`parsers.py`), CSV formula-injection sanitization, SHA-256 request caching, dynamic `job_family` role routing with canonical skill normalization, `Unknown` seniority grounding, and automatic Groq failover on HTTP `429`/`503` overloads.
 * **Stage 6 – Production Cloud Deployment:** Deployed live to Streamlit Community Cloud (`https://streamlit.app`) with managed secrets and end-to-end verification.
 * **Stage 7 – Automated GitHub Actions CI/CD Eval Gate (Current):** Added `.github/workflows/eval.yml` to enforce deterministic PII/CSV unit checks on every commit and live golden-dataset LLM evals on pull requests.
+* **Stage 8 – Single-Pass ATS Resume Bullet Rewrites (Current):** Extended `JobAnalysis` with grounded `resume_bullet_rewrites` inside the existing single-pass LLM schema call ($0 extra token round-trips) and updated `tests/eval.py` + `app.py`.
+

@@ -50,7 +50,7 @@ def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
     passed = 0
     for case in TEST_CASES:
         print(f"Running eval: {case['name']}...")
-        result = analyze_job(
+        result, telemetry = analyze_job(
             job_description=case["job"],
             my_resume=SAMPLE_RESUME,
             api_key=api_key,

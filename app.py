@@ -93,7 +93,7 @@ if st.button("Analyze Fit", type="primary"):
     else:
         with st.spinner("Extracting and validating schema..."):
             try:
-                result = analyze_job(
+                result, telemetry = analyze_job(
                     job_description=job_text,
                     my_resume=resume_text,
                     api_key=api_key.strip(),
@@ -103,6 +103,8 @@ if st.button("Analyze Fit", type="primary"):
                 row = result.model_dump()
                 row["provider"] = provider_name
                 row["model"] = model.strip()
+                row["latency_sec"] = telemetry["latency_sec"]
+                row["total_tokens"] = telemetry["total_tokens"]
                 st.session_state.history.append(row)
             except Exception as exc:
                 st.error(f"Extraction failed: {exc}")
@@ -118,6 +120,8 @@ if st.session_state.history:
     m3.metric("Salary", latest["salary_range"])
 
     st.markdown(f"**Role:** {latest['role_title']}")
+    st.markdown(f"**Score Reasoning:** {latest['score_reasoning']}")
+    st.caption(f"Latency: {latest['latency_sec']}s | Total Tokens: {latest['total_tokens'] or 'N/A'}")
     st.markdown(f"**Tailored Pitch:** {latest['tailored_pitch']}")
 
     c_req, c_miss, c_nice = st.columns(3)

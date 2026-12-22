@@ -3,6 +3,14 @@ from pydantic import BaseModel, Field
 
 class JobAnalysis(BaseModel):
     role_title: str = Field(description="Official job title from the posting.")
+    job_family: str = Field(
+        description=(
+            "Detected primary engineering track from the posting, e.g., "
+            "'Software Engineering (SDE)', 'AI / ML Engineering', 'Data Engineering', "
+            "'Cloud / DevOps / SRE', 'Forward-Deployed / Solutions Engineering', "
+            "or another concise domain label."
+        )
+    )
     seniority: Literal["Intern", "Junior", "Mid-Level", "Senior", "Lead/Principal", "Unknown"] = Field(
         description="Inferred seniority level of the role."
     )
@@ -16,10 +24,10 @@ class JobAnalysis(BaseModel):
         description="Preferred or bonus skills mentioned in the posting."
     )
     missing_skills: list[str] = Field(
-        description="Required skills from the job posting that are absent from the candidate resume."
+        description="Required skills from the job posting that are genuinely absent from the candidate resume."
     )
     score_reasoning: str = Field(
-        description="Brief 1-sentence justification for the match score based strictly on required vs. missing skills and seniority."
+        description="Brief 1-sentence justification for the match score citing exact skill and domain evidence."
     )
     match_score: int = Field(
         ge=0,
@@ -27,5 +35,5 @@ class JobAnalysis(BaseModel):
         description="Overall fit score from 0 to 100 anchored to the scoring rubric.",
     )
     tailored_pitch: str = Field(
-        description="A concise 2-sentence pitch highlighting why the candidate fits this specific role."
+        description="Exactly 2 concrete sentences mapping verified candidate experience to the role's primary technical need."
     )

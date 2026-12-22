@@ -5,23 +5,36 @@ from dotenv import load_dotenv
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from analyzer import PROVIDERS, analyze_job, get_api_key
+from parsers import redact_pii, sanitize_csv_cell
 
 load_dotenv()
 
 SAMPLE_RESUME = """
-Python Developer with 3 years of experience building REST APIs with FastAPI,
-PostgreSQL databases, Docker containers, and Pydantic data validation.
+Python & AI Engineer with 3 years of experience building REST APIs with FastAPI,
+Postgres databases, Docker containers, Pydantic structured outputs, and LLM RAG pipelines.
 """
 
 TEST_CASES = [
     {
-        "name": "Strong Backend Match",
+        "name": "Strong Backend Match (with Synonym Normalization)",
         "job": (
             "Mid-Level Python Backend Engineer ($120k - $140k). "
             "Required: Python, FastAPI, PostgreSQL, Docker. "
             "Nice to have: Kubernetes, AWS."
         ),
         "expected_seniority": "Mid-Level",
+        "min_score": 75,
+        "max_score": 100,
+        "must_miss": [],
+    },
+    {
+        "name": "Strong AI / FDE Match",
+        "job": (
+            "Forward-Deployed AI Engineer. "
+            "Required: Python, LLM structured outputs, RAG pipelines, rapid API prototyping. "
+            "Nice to have: Docker."
+        ),
+        "expected_seniority": "Unknown",
         "min_score": 75,
         "max_score": 100,
         "must_miss": [],
@@ -40,8 +53,18 @@ TEST_CASES = [
     },
 ]
 
+def run_security_unit_checks() -> None:
+    sample_pii = "Jane Doe | jane.doe@example.com | +1 (555) 234-5678 | 123 Main Street"
+    scrubbed = redact_pii(sample_pii)
+    assert "[REDACTED_EMAIL]" in scrubbed, "Email redaction failed"
+    assert "[REDACTED_PHONE]" in scrubbed, "Phone redaction failed"
+    assert "[REDACTED_ADDRESS]" in scrubbed, "Address redaction failed"
+    assert sanitize_csv_cell("=cmd|'/C calc'!A0").startswith("'="), "CSV formula sanitization failed"
+    print("Security unit checks passed (PII redaction + CSV formula sanitization).\n")
 
 def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
+    run_security_unit_checks()
+
     provider = PROVIDERS[provider_name]
     api_key = get_api_key(provider_name)
     if not api_key:
@@ -60,15 +83,20 @@ def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
 
         score_ok = case["min_score"] <= result.match_score <= case["max_score"]
         seniority_ok = result.seniority == case["expected_seniority"]
+        family_ok = bool(result.job_family.strip())
         missing_lower = [s.lower() for s in result.missing_skills]
         gaps_ok = all(req.lower() in missing_lower for req in case["must_miss"])
 
-        if score_ok and seniority_ok and gaps_ok:
-            print(f"  PASS | Score: {result.match_score} | Seniority: {result.seniority}")
+        if score_ok and seniority_ok and family_ok and gaps_ok:
+            print(
+                f"  PASS | Family: {result.job_family} | Score: {result.match_score} "
+                f"| Latency: {telemetry['latency_sec']}s"
+            )
             passed += 1
         else:
             print(
-                f"  FAIL | Score: {result.match_score} (expected {case['min_score']}-{case['max_score']}), "
+                f"  FAIL | Family: {result.job_family} | Score: {result.match_score} "
+                f"(expected {case['min_score']}-{case['max_score']}), "
                 f"Seniority: {result.seniority} (expected {case['expected_seniority']}), "
                 f"Missing: {result.missing_skills}"
             )
@@ -76,7 +104,6 @@ def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
     print(f"\nEval Summary: {passed}/{len(TEST_CASES)} passed.")
     if passed != len(TEST_CASES):
         sys.exit(1)
-
 
 if __name__ == "__main__":
     run_evals()

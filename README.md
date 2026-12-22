@@ -80,5 +80,7 @@ job-fit/
 * **Stage 2 – Refactor & Automated Evals:** Decoupled LLM extraction logic into `analyzer.py` and added golden-dataset evaluation tests in `tests/eval.py`.
 * **Stage 3 – PDF Resume Upload (Current):** Added `parsers.py` (`pypdf`) for PDF resume extraction, fixed local `st.secrets` fallback, and added editable text preview before analysis.
 * **Stage 4 – Hardening, Guardrails & Observability (Current):** Created `Challenges.md` to track security/reliability fixes; added XML prompt-injection sandboxing, Chain-of-Thought `score_reasoning` rubric anchoring, client retries/timeouts, and latency/token telemetry.
+* **Stage 5 – Privacy, CSV Hardening, Caching & Dynamic Role Calibration (Current):** Added automatic regex PII redaction (`parsers.py`), CSV formula-injection sanitization, SHA-256 request caching, and dynamic `job_family` classification + skill synonym normalization across SDE, AI, DE, Cloud, and FDE roles; documented all findings in `Challenges.md`.
+
 
 * **Stage Final – Deployment & Live Demo (Planned):** Deploy to Streamlit Community Cloud and add live demo link + screenshots to `README.md`.

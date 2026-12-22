@@ -2,8 +2,8 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
-from analyzer import PROVIDERS, analyze_job, get_api_key
-from parsers import extract_text_from_pdf
+from analyzer import PROVIDERS, analyze_job, compute_cache_key, get_api_key
+from parsers import extract_text_from_pdf, redact_pii, sanitize_csv_cell
 
 load_dotenv()
 
@@ -15,15 +15,17 @@ st.set_page_config(
 
 if "history" not in st.session_state:
     st.session_state.history = []
+if "cache" not in st.session_state:
+    st.session_state.cache = {}
 
 st.title("AI Job-Fit & Schema Extraction Pipeline")
 st.caption(
     "Upload a PDF resume (or paste text) and a job posting to extract strict "
-    "Pydantic-validated JSON, score fit, and export results to CSV."
+    "Pydantic-validated JSON, score fit across any tech role, and export sanitized CSVs."
 )
 
 with st.sidebar:
-    st.header("Provider Settings")
+    st.header("Provider & Privacy Settings")
     provider_name = st.selectbox("API Provider", list(PROVIDERS.keys()))
     provider = PROVIDERS[provider_name]
 
@@ -40,11 +42,17 @@ with st.sidebar:
         help="Prefilled from .env or Streamlit Secrets if configured.",
     )
     model = st.text_input("Model ID", value=provider["default_model"])
+    auto_redact_pii = st.checkbox(
+        "Auto-redact PII (email, phone, address)",
+        value=True,
+        help="Masks personal contact details before sending text to external LLM APIs.",
+    )
     show_raw_json = st.checkbox("Show raw validated JSON", value=False)
 
-    if st.session_state.history:
-        if st.button("Clear History", use_container_width=True):
+    if st.session_state.history or st.session_state.cache:
+        if st.button("Clear History & Cache", use_container_width=True):
             st.session_state.history = []
+            st.session_state.cache = {}
             st.rerun()
 
 col1, col2 = st.columns(2)
@@ -61,17 +69,20 @@ with col1:
         uploaded_file = st.file_uploader(
             "Upload Resume (.pdf)",
             type=["pdf"],
-            help="Text-based PDFs only. Remove sensitive personal details before analyzing.",
+            help="Text-based PDFs only. PII is automatically masked when enabled.",
         )
         if uploaded_file is not None:
             try:
-                extracted_resume = extract_text_from_pdf(uploaded_file.getvalue())
+                extracted_resume = extract_text_from_pdf(
+                    uploaded_file.getvalue(),
+                    auto_redact=auto_redact_pii,
+                )
                 st.success(f"Extracted {len(extracted_resume)} characters from {uploaded_file.name}")
             except Exception as exc:
                 st.error(str(exc))
 
     resume_text = st.text_area(
-        "Candidate Resume (review & remove personal contact info)",
+        "Candidate Resume",
         value=extracted_resume,
         height=230,
         placeholder="Upload a PDF above or paste your skills, roles, and projects here...",
@@ -91,38 +102,57 @@ if st.button("Analyze Fit", type="primary"):
     elif not resume_text.strip() or not job_text.strip():
         st.warning("Please provide both a resume and a job description.")
     else:
-        with st.spinner("Extracting and validating schema..."):
-            try:
-                result, telemetry = analyze_job(
-                    job_description=job_text,
-                    my_resume=resume_text,
-                    api_key=api_key.strip(),
-                    base_url=provider["base_url"],
-                    model=model.strip(),
-                )
-                row = result.model_dump()
-                row["provider"] = provider_name
-                row["model"] = model.strip()
-                row["latency_sec"] = telemetry["latency_sec"]
-                row["total_tokens"] = telemetry["total_tokens"]
-                st.session_state.history.append(row)
-            except Exception as exc:
-                st.error(f"Extraction failed: {exc}")
+        prepared_resume = redact_pii(resume_text) if auto_redact_pii else resume_text
+        cache_key = compute_cache_key(prepared_resume, job_text, provider_name, model)
+
+        if cache_key in st.session_state.cache:
+            cached_row = dict(st.session_state.cache[cache_key])
+            cached_row["latency_sec"] = 0.0
+            cached_row["total_tokens"] = 0
+            cached_row["cached"] = True
+            st.toast("Loaded identical analysis from SHA-256 cache (0 tokens used).")
+            if not st.session_state.history or st.session_state.history[-1].get("cache_key") != cache_key:
+                st.session_state.history.append(cached_row)
+        else:
+            with st.spinner("Classifying role, extracting skills, and validating schema..."):
+                try:
+                    result, telemetry = analyze_job(
+                        job_description=job_text,
+                        my_resume=prepared_resume,
+                        api_key=api_key.strip(),
+                        base_url=provider["base_url"],
+                        model=model.strip(),
+                    )
+                    row = result.model_dump()
+                    row["provider"] = provider_name
+                    row["model"] = model.strip()
+                    row["latency_sec"] = telemetry["latency_sec"]
+                    row["total_tokens"] = telemetry["total_tokens"]
+                    row["cached"] = False
+                    row["cache_key"] = cache_key
+                    st.session_state.cache[cache_key] = row
+                    st.session_state.history.append(row)
+                except Exception as exc:
+                    st.error(f"Extraction failed: {exc}")
 
 if st.session_state.history:
     latest = st.session_state.history[-1]
     st.divider()
     st.subheader("Latest Analysis")
 
-    m1, m2, m3 = st.columns(3)
+    m1, m2, m3, m4 = st.columns(4)
     m1.metric("Match Score", f"{latest['match_score']} / 100")
-    m2.metric("Seniority", latest["seniority"])
-    m3.metric("Salary", latest["salary_range"])
+    m2.metric("Job Family", latest["job_family"])
+    m3.metric("Seniority", latest["seniority"])
+    m4.metric("Salary", latest["salary_range"])
 
     st.markdown(f"**Role:** {latest['role_title']}")
     st.markdown(f"**Score Reasoning:** {latest['score_reasoning']}")
-    st.caption(f"Latency: {latest['latency_sec']}s | Total Tokens: {latest['total_tokens'] or 'N/A'}")
     st.markdown(f"**Tailored Pitch:** {latest['tailored_pitch']}")
+    cache_badge = " | Source: SHA-256 Cache" if latest.get("cached") else ""
+    st.caption(
+        f"Latency: {latest['latency_sec']}s | Total Tokens: {latest['total_tokens'] or 'N/A'}{cache_badge}"
+    )
 
     c_req, c_miss, c_nice = st.columns(3)
     with c_req:
@@ -136,10 +166,13 @@ if st.session_state.history:
         st.write(", ".join(latest["nice_to_have_skills"]) or "None listed")
 
     if show_raw_json:
-        st.json(latest)
+        display_json = {k: v for k, v in latest.items() if k != "cache_key"}
+        st.json(display_json)
 
     st.subheader("Exported Batch History")
-    df = pd.DataFrame(st.session_state.history)
+    export_rows = [{k: v for k, v in r.items() if k != "cache_key"} for r in st.session_state.history]
+    df = pd.DataFrame(export_rows)
+
     for list_col in ["required_skills", "nice_to_have_skills", "missing_skills"]:
         if list_col in df.columns:
             df[list_col] = df[list_col].apply(
@@ -147,9 +180,11 @@ if st.session_state.history:
             )
 
     st.dataframe(df, use_container_width=True)
+
+    safe_df = df.map(sanitize_csv_cell)
     st.download_button(
-        label="Download CSV",
-        data=df.to_csv(index=False).encode("utf-8"),
+        label="Download Sanitized CSV",
+        data=safe_df.to_csv(index=False).encode("utf-8"),
         file_name="job_fit_results.csv",
         mime="text/csv",
     )

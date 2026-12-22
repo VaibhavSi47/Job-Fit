@@ -43,6 +43,14 @@ This document tracks architectural bottlenecks, security risks, and reliability 
 * **Root Cause:** When a job posting omitted explicit level titles or years of experience (e.g., *"Forward-Deployed AI Engineer"*), the LLM defaulted to guessing `"Mid-Level"` instead of `"Unknown"`.
 * **Applied Solution (`analyzer.py`):** Added an explicit negative-constraint rule in `SYSTEM_PROMPT` requiring `seniority = "Unknown"` unless level keywords or experience years are explicitly stated in `<job_description>`.
 
+### Issue 9: Upstream Free-Tier `503` Service Overloads & Single-Provider Fragility
+* **Stage Identified:** Stage 5.1 (Pre-Deployment Eval Run)
+* **Severity:** Medium-High (Availability & Resilience)
+* **Root Cause:** During peak demand, Gemini's free tier returned `openai.InternalServerError: Error code: 503` even after SDK retries, causing unhandled exceptions when relying on a single inference provider.
+* **Applied Solution (`analyzer.py` & `app.py`):**
+  1. Added `APIStatusError` handling for HTTP `429` and `503` errors.
+  2. Implemented automatic multi-provider failover to **Groq (`openai/gpt-oss-120b`)** whenever `GROQ_API_KEY` is configured in `.env` or `st.secrets`, surfacing failover telemetry in the UI.
+
 ---
 
 ## Stage 4: Prompt Injection Sandboxing, Rubric Scoring & API Resilience

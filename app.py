@@ -35,6 +35,8 @@ with st.sidebar:
         secrets_dict = {}
 
     default_key = get_api_key(provider_name, secrets_dict)
+    groq_fallback_key = get_api_key("Groq", secrets_dict)
+
     api_key = st.text_input(
         f"{provider['env_key']}",
         value=default_key,
@@ -122,16 +124,20 @@ if st.button("Analyze Fit", type="primary"):
                         api_key=api_key.strip(),
                         base_url=provider["base_url"],
                         model=model.strip(),
+                        groq_fallback_key=groq_fallback_key,
                     )
                     row = result.model_dump()
-                    row["provider"] = provider_name
-                    row["model"] = model.strip()
+                    row["provider"] = "Groq (Fallback)" if telemetry.get("fallback_used") else provider_name
+                    row["model"] = telemetry.get("actual_model", model.strip())
                     row["latency_sec"] = telemetry["latency_sec"]
                     row["total_tokens"] = telemetry["total_tokens"]
                     row["cached"] = False
+                    row["fallback_used"] = telemetry.get("fallback_used", False)
                     row["cache_key"] = cache_key
                     st.session_state.cache[cache_key] = row
                     st.session_state.history.append(row)
+                    if telemetry.get("fallback_used"):
+                        st.toast("Primary provider returned 503/429 — automatically failed over to Groq.")
                 except Exception as exc:
                     st.error(f"Extraction failed: {exc}")
 
@@ -150,8 +156,11 @@ if st.session_state.history:
     st.markdown(f"**Score Reasoning:** {latest['score_reasoning']}")
     st.markdown(f"**Tailored Pitch:** {latest['tailored_pitch']}")
     cache_badge = " | Source: SHA-256 Cache" if latest.get("cached") else ""
+    fallback_badge = " | Failover: Groq" if latest.get("fallback_used") else ""
     st.caption(
-        f"Latency: {latest['latency_sec']}s | Total Tokens: {latest['total_tokens'] or 'N/A'}{cache_badge}"
+        f"Provider: {latest['provider']} ({latest['model']}) | "
+        f"Latency: {latest['latency_sec']}s | Total Tokens: {latest['total_tokens'] or 'N/A'}"
+        f"{cache_badge}{fallback_badge}"
     )
 
     c_req, c_miss, c_nice = st.columns(3)

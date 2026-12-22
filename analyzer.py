@@ -1,7 +1,7 @@
 import hashlib
 import os
 import time
-from openai import OpenAI
+from openai import APIStatusError, OpenAI
 from schema import JobAnalysis
 
 MAX_INPUT_CHARS = 15_000
@@ -73,23 +73,13 @@ def compute_cache_key(resume_text: str, job_text: str, provider_name: str, model
     payload = f"{provider_name}|{model.strip()}|{_sanitize_block(resume_text)}|{_sanitize_block(job_text)}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-def analyze_job(
-    job_description: str,
-    my_resume: str,
-    api_key: str,
-    base_url: str,
-    model: str,
-) -> tuple[JobAnalysis, dict]:
-    safe_resume = _sanitize_block(my_resume)
-    safe_job = _sanitize_block(job_description)
-
+def _call_provider(safe_resume: str, safe_job: str, api_key: str, base_url: str, model: str) -> tuple[JobAnalysis, dict]:
     client = OpenAI(
         base_url=base_url,
         api_key=api_key,
         timeout=30.0,
         max_retries=2,
     )
-
     start_time = time.perf_counter()
     completion = client.beta.chat.completions.parse(
         model=model,
@@ -104,15 +94,53 @@ def analyze_job(
         temperature=0.1,
     )
     latency_sec = round(time.perf_counter() - start_time, 2)
-
     parsed = completion.choices[0].message.parsed
     if parsed is None:
         raise ValueError("Model returned an empty structured response.")
 
     usage = getattr(completion, "usage", None)
-    telemetry = {
+    return parsed, {
         "latency_sec": latency_sec,
         "total_tokens": getattr(usage, "total_tokens", None) if usage else None,
-        "cached": False,
     }
-    return parsed, telemetry
+
+def analyze_job(
+    job_description: str,
+    my_resume: str,
+    api_key: str,
+    base_url: str,
+    model: str,
+    groq_fallback_key: str | None = None,
+) -> tuple[JobAnalysis, dict]:
+    safe_resume = _sanitize_block(my_resume)
+    safe_job = _sanitize_block(job_description)
+
+    try:
+        parsed, telemetry = _call_provider(safe_resume, safe_job, api_key, base_url, model)
+        telemetry["cached"] = False
+        telemetry["fallback_used"] = False
+        telemetry["actual_model"] = model
+        return parsed, telemetry
+    except APIStatusError as exc:
+        groq_cfg = PROVIDERS["Groq"]
+        fallback_key = (groq_fallback_key or get_api_key("Groq")).strip()
+
+        if exc.status_code in (429, 503) and base_url != groq_cfg["base_url"] and fallback_key:
+            parsed, telemetry = _call_provider(
+                safe_resume=safe_resume,
+                safe_job=safe_job,
+                api_key=fallback_key,
+                base_url=groq_cfg["base_url"],
+                model=groq_cfg["default_model"],
+            )
+            telemetry["cached"] = False
+            telemetry["fallback_used"] = True
+            telemetry["actual_model"] = groq_cfg["default_model"]
+            return parsed, telemetry
+
+        if exc.status_code in (429, 503):
+            raise RuntimeError(
+                f"Provider returned HTTP {exc.status_code} (temporary server overload or rate limit) "
+                "and no GROQ_API_KEY fallback was configured. Wait a few seconds and retry, or add GROQ_API_KEY."
+            ) from exc
+        raise

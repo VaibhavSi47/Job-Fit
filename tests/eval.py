@@ -11,10 +11,10 @@ from parsers import (
     _JobPageTextExtractor,
     compute_lexical_overlap,
     parse_resume_variants,
-    parse_session_snapshot,
+    decrypt_workspace_vault, 
+    encrypt_workspace_vault,
     redact_pii,
     sanitize_csv_cell,
-    serialize_session_snapshot,
     split_batch_jobs,
 )
 
@@ -153,11 +153,35 @@ def run_security_unit_checks() -> None:
         ],
         "cache_key": cache_k,
     }
-    snap_str = serialize_session_snapshot([sample_row], {cache_k: sample_row})
-    restored_hist, restored_cache = parse_session_snapshot(snap_str.encode("utf-8"))
-    assert len(restored_hist) == 1 and cache_k in restored_cache, "Session snapshot round-trip failed"
 
-    print("Security & determinism unit checks passed (PII dates, CSV, lexical gate, URL form stripping, batch, A/B, JSON snapshot).\n")
+    vault_blob = encrypt_workspace_vault(
+        username="vaibhav",
+        passphrase="StrongPassword#2026",
+        api_keys={"Gemini (AI Studio)": "AIzaFakeKey123"},
+        default_resume="Python & AI Engineer",
+        history=[sample_row],
+        cache={cache_k: sample_row},
+    )
+    unlocked = decrypt_workspace_vault(vault_blob.encode("utf-8"), "vaibhav", "StrongPassword#2026")
+    assert unlocked["api_keys"]["Gemini (AI Studio)"] == "AIzaFakeKey123", "Vault API key restore failed"
+    assert unlocked["default_resume"] == "Python & AI Engineer", "Vault default resume restore failed"
+    assert len(unlocked["history"]) == 1 and cache_k in unlocked["cache"], "Vault history/cache restore failed"
+
+    try:
+        decrypt_workspace_vault(vault_blob.encode("utf-8"), "vaibhav", "WrongPassword")
+        raise AssertionError("Expected ValueError on wrong vault passphrase")
+    except ValueError:
+        pass
+
+    tampered_blob = vault_blob.replace('"format": "jobfit-vault-v1"', '"format": "jobfit-vault-v1" ')
+    tampered_blob = tampered_blob[:-5] + "XXXX}"
+    try:
+        decrypt_workspace_vault(tampered_blob.encode("utf-8"), "vaibhav", "StrongPassword#2026")
+        raise AssertionError("Expected ValueError on tampered vault ciphertext/MAC")
+    except ValueError:
+        pass
+
+    print("Security & determinism unit checks passed (PII dates, CSV, lexical gate, URL form stripping, batch, A/B, encrypted vault).\n")
 
 def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
     run_security_unit_checks()
@@ -191,7 +215,11 @@ def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
             and all(isinstance(b, str) and len(b.strip()) >= 10 for b in rewrites)
         )
 
-        rewritten_corpus = " ".join(b.lower() for b in rewrites)
+        rewritten_bodies = [
+            b.split("]", 1)[1].lower() if b.startswith("[") and "]" in b else b.lower()
+            for b in rewrites
+        ]
+        rewritten_corpus = " ".join(rewritten_bodies)
         no_hallucinations = all(
             term not in rewritten_corpus for term in case["forbidden_rewrite_terms"]
         )
@@ -214,6 +242,7 @@ def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
     print(f"\nEval Summary: {passed}/{len(TEST_CASES)} passed.")
     if passed != len(TEST_CASES):
         sys.exit(1)
+
 
 if __name__ == "__main__":
     run_evals()

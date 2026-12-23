@@ -4,6 +4,24 @@ This document tracks architectural bottlenecks, security risks, and reliability 
 
 ---
 
+## Stage 15: Strict BYOK Security & PBKDF2+HMAC Encrypted Workspace Vault
+
+### Issue 21: Server Secret Exposure in Browser DOM & Plaintext Snapshot Credential Risk
+* **Stage Identified:** Stage 15 (Public Deployment Security & Persistence Audit)
+* **Severity:** High (API Quota Protection & Credential Custody)
+* **Root Cause:** Prefilling `st.secrets` into `st.text_input(type="password")` exposed hosted API keys in the browser DOM, while saving API keys inside plaintext `.json` snapshots created credential-leak risks if shared.
+* **Applied Solution (`parsers.py`, `app.py` & `tests/eval.py`):**
+  1. Enforced strict Bring-Your-Own-Key (`BYOK`) mode in `app.py` with zero server-side secret prefilling.
+  2. Built `encrypt_workspace_vault()` and `decrypt_workspace_vault()` using 200,000-round `PBKDF2-HMAC-SHA256` key derivation and constant-time `HMAC-SHA256` tamper verification (`0` external dependencies) to store API keys, baseline resume text, history, and SHA-256 cache entries inside user-owned `.vault` files.
+
+### Issue 22: Bracketed Target Keyword False-Positives in Anti-Hallucination Evals
+* **Stage Identified:** Stage 15 (CI Eval Verification)
+* **Severity:** Low (Test Harness Precision)
+* **Root Cause:** After flattening `resume_bullet_rewrites` to `"[Target Keyword] Bullet (Source: ...)"` in Stage 14, `tests/eval.py` scanned the entire string for `forbidden_rewrite_terms`, tripping on legitimate `[React]`/`[GraphQL]` target headers even when the bullet body remained strictly grounded.
+* **Applied Solution (`tests/eval.py`):** Updated `run_evals()` to strip the leading `[Target Keyword]` prefix before asserting that `forbidden_rewrite_terms` never appear in the rewritten bullet body.
+
+---
+
 ## Stage 14: Live Production QA Fixes (Gemini Schema Compatibility & Form Stripping)
 
 ### Issue 19: Gemini OpenAI-Compatibility Layer `HTTP 400` on Nested Sub-Models & Numeric Bounds

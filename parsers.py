@@ -1,5 +1,9 @@
+import base64
+import hashlib
+import hmac
 import json
 import re
+import secrets
 from html.parser import HTMLParser
 from io import BytesIO
 from urllib.parse import urlparse
@@ -10,6 +14,7 @@ from schema import JobAnalysis
 
 MAX_BATCH_JOBS = 10
 MAX_RESUME_VARIANTS = 5
+VAULT_PBKDF2_ITERATIONS = 200_000
 
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 
@@ -215,28 +220,94 @@ def compute_lexical_overlap(resume_text: str, job_text: str) -> tuple[int, list[
     return min(overlap_pct, 100), shared[:15]
 
 
-def serialize_session_snapshot(history: list[dict], cache: dict[str, dict]) -> str:
+def _derive_vault_keys(username: str, passphrase: str, salt: bytes) -> tuple[bytes, bytes]:
+    credential = f"{username.strip().lower()}:{passphrase}".encode("utf-8")
+    material = hashlib.pbkdf2_hmac("sha256", credential, salt, VAULT_PBKDF2_ITERATIONS, dklen=64)
+    return material[:32], material[32:]
+
+
+def _keystream_xor(data: bytes, enc_key: bytes, nonce: bytes) -> bytes:
+    output = bytearray(len(data))
+    counter = 0
+    offset = 0
+    while offset < len(data):
+        block = hashlib.sha256(enc_key + nonce + counter.to_bytes(4, "big")).digest()
+        chunk_len = min(32, len(data) - offset)
+        for i in range(chunk_len):
+            output[offset + i] = data[offset + i] ^ block[i]
+        offset += chunk_len
+        counter += 1
+    return bytes(output)
+
+
+def encrypt_workspace_vault(
+    username: str,
+    passphrase: str,
+    api_keys: dict[str, str],
+    default_resume: str,
+    history: list[dict],
+    cache: dict[str, dict],
+) -> str:
+    clean_user = username.strip()
+    if not clean_user or len(passphrase) < 6:
+        raise ValueError("Enter a username and a passphrase of at least 6 characters.")
+
     payload = {
-        "schema_version": "1.0",
+        "vault_version": "1.0",
+        "username": clean_user,
+        "api_keys": {k: v for k, v in api_keys.items() if v.strip()},
+        "default_resume": default_resume,
         "history": history,
         "cache": cache,
     }
-    return json.dumps(payload, indent=2)
+    plaintext = json.dumps(payload).encode("utf-8")
+    salt = secrets.token_bytes(16)
+    nonce = secrets.token_bytes(16)
+    enc_key, mac_key = _derive_vault_keys(clean_user, passphrase, salt)
+    ciphertext = _keystream_xor(plaintext, enc_key, nonce)
+    tag = hmac.new(mac_key, salt + nonce + ciphertext, hashlib.sha256).digest()
+
+    envelope = {
+        "format": "jobfit-vault-v1",
+        "username": clean_user,
+        "salt": base64.b64encode(salt).decode("ascii"),
+        "nonce": base64.b64encode(nonce).decode("ascii"),
+        "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+        "mac": base64.b64encode(tag).decode("ascii"),
+    }
+    return json.dumps(envelope, indent=2)
 
 
-def parse_session_snapshot(raw_bytes: bytes) -> tuple[list[dict], dict[str, dict]]:
+def decrypt_workspace_vault(raw_bytes: bytes, username: str, passphrase: str) -> dict:
+    clean_user = username.strip()
+    if not clean_user or not passphrase:
+        raise ValueError("Enter both your username and passphrase to unlock the vault.")
+
     try:
-        data = json.loads(raw_bytes.decode("utf-8"))
+        envelope = json.loads(raw_bytes.decode("utf-8"))
+        if envelope.get("format") != "jobfit-vault-v1":
+            raise ValueError("Unrecognized vault file format.")
+        salt = base64.b64decode(envelope["salt"])
+        nonce = base64.b64decode(envelope["nonce"])
+        ciphertext = base64.b64decode(envelope["ciphertext"])
+        expected_mac = base64.b64decode(envelope["mac"])
     except Exception as exc:
-        raise ValueError("Invalid JSON file. Please upload a valid job-fit session snapshot.") from exc
+        raise ValueError("Corrupted or invalid .vault file.") from exc
 
-    if not isinstance(data, dict) or not isinstance(data.get("history"), list):
-        raise ValueError("Snapshot missing valid 'history' list.")
+    enc_key, mac_key = _derive_vault_keys(clean_user, passphrase, salt)
+    actual_mac = hmac.new(mac_key, salt + nonce + ciphertext, hashlib.sha256).digest()
+    if not hmac.compare_digest(actual_mac, expected_mac):
+        raise ValueError("Invalid username/passphrase or tampered vault file.")
+
+    try:
+        plaintext = _keystream_xor(ciphertext, enc_key, nonce)
+        data = json.loads(plaintext.decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("Failed to decode decrypted workspace payload.") from exc
 
     validated_history: list[dict] = []
     rebuilt_cache: dict[str, dict] = {}
-
-    for row in data["history"]:
+    for row in data.get("history", []):
         if not isinstance(row, dict):
             continue
         JobAnalysis.model_validate(row)
@@ -244,7 +315,10 @@ def parse_session_snapshot(raw_bytes: bytes) -> tuple[list[dict], dict[str, dict
         if row.get("cache_key"):
             rebuilt_cache[row["cache_key"]] = row
 
-    if not validated_history:
-        raise ValueError("Snapshot contains zero valid job analysis records.")
-
-    return validated_history, rebuilt_cache
+    return {
+        "username": data.get("username", clean_user),
+        "api_keys": data.get("api_keys", {}),
+        "default_resume": data.get("default_resume", ""),
+        "history": validated_history,
+        "cache": rebuilt_cache,
+    }

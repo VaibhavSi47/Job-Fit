@@ -3,17 +3,17 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
-from analyzer import PROVIDERS, analyze_job, compute_cache_key, get_api_key
+from analyzer import PROVIDERS, analyze_job, compute_cache_key
 from parsers import (
     MAX_RESUME_VARIANTS,
     compute_lexical_overlap,
+    decrypt_workspace_vault,
+    encrypt_workspace_vault,
     extract_text_from_pdf,
     extract_text_from_url,
     parse_resume_variants,
-    parse_session_snapshot,
     redact_pii,
     sanitize_csv_cell,
-    serialize_session_snapshot,
     split_batch_jobs,
 )
 
@@ -31,6 +31,13 @@ if "cache" not in st.session_state:
     st.session_state.cache = {}
 if "fetched_job_text" not in st.session_state:
     st.session_state.fetched_job_text = ""
+if "vault_api_keys" not in st.session_state:
+    st.session_state.vault_api_keys = {}
+if "vault_resume" not in st.session_state:
+    st.session_state.vault_resume = ""
+if "vault_user" not in st.session_state:
+    st.session_state.vault_user = ""
+
 
 st.title("AI Job-Fit & Schema Extraction Pipeline")
 st.caption(
@@ -43,20 +50,27 @@ with st.sidebar:
     provider_name = st.selectbox("API Provider", list(PROVIDERS.keys()))
     provider = PROVIDERS[provider_name]
 
-    try:
-        secrets_dict = dict(st.secrets)
-    except Exception:
-        secrets_dict = {}
-
-    default_key = get_api_key(provider_name, secrets_dict)
-    groq_fallback_key = get_api_key("Groq", secrets_dict)
+    saved_primary_key = st.session_state.vault_api_keys.get(provider_name, "")
+    saved_groq_key = st.session_state.vault_api_keys.get("Groq", "")
 
     api_key = st.text_input(
-        f"{provider['env_key']}",
-        value=default_key,
+        f"{provider['env_key']} (Required)",
+        value=saved_primary_key,
         type="password",
-        help="Prefilled from .env or Streamlit Secrets if configured.",
+        placeholder="Paste your API key (never stored on server)",
+        help="Bring Your Own Key: held strictly in browser session memory or your encrypted .vault file.",
     )
+    groq_fallback_key = st.text_input(
+        "GROQ_API_KEY (Optional Failover)",
+        value=saved_groq_key if provider_name != "Groq" else "",
+        type="password",
+        placeholder="Optional backup key for 429/503 failover",
+    )
+    if api_key.strip():
+        st.session_state.vault_api_keys[provider_name] = api_key.strip()
+    if groq_fallback_key.strip():
+        st.session_state.vault_api_keys["Groq"] = groq_fallback_key.strip()
+
     model = st.text_input("Model ID", value=provider["default_model"])
     auto_redact_pii = st.checkbox(
         "Auto-redact PII (email, phone, address)",
@@ -78,46 +92,81 @@ with st.sidebar:
     )
 
     st.divider()
-    st.subheader("Session Snapshot ($0 Persistence)")
+    with st.expander("Encrypted Workspace Vault (Optional)", expanded=bool(st.session_state.vault_user)):
+        if st.session_state.vault_user:
+            st.success(f"Unlocked: **{st.session_state.vault_user}**")
 
-    if st.session_state.history:
-        snapshot_json = serialize_session_snapshot(
-            st.session_state.history,
-            st.session_state.cache,
+        vault_username = st.text_input(
+            "Workspace Username",
+            value=st.session_state.vault_user,
+            placeholder="e.g. vaibhav",
+            key="vault_user_input",
         )
-        st.download_button(
-            label="Export Session (.json)",
-            data=snapshot_json.encode("utf-8"),
-            file_name="job_fit_session.json",
-            mime="application/json",
-            use_container_width=True,
+        vault_passphrase = st.text_input(
+            "Passphrase (min 6 chars)",
+            type="password",
+            placeholder="Used to encrypt/decrypt locally",
+            key="vault_pass_input",
         )
 
-    uploaded_snapshot = st.file_uploader(
-        "Restore Session (.json)",
-        type=["json"],
-        key="snapshot_uploader",
-        help="Restores evaluated job history and SHA-256 cache without re-querying APIs.",
-    )
-    if uploaded_snapshot is not None:
-        snapshot_sig = f"{uploaded_snapshot.name}:{uploaded_snapshot.size}"
-        if st.session_state.get("last_restored_snapshot") != snapshot_sig:
+        uploaded_vault = st.file_uploader(
+            "Unlock Existing Workspace (.vault)",
+            type=["vault"],
+            key="vault_file_uploader",
+        )
+        if uploaded_vault is not None and st.button("Unlock Workspace", use_container_width=True):
             try:
-                restored_history, restored_cache = parse_session_snapshot(uploaded_snapshot.getvalue())
-                st.session_state.history = restored_history
-                st.session_state.cache.update(restored_cache)
-                st.session_state.last_restored_snapshot = snapshot_sig
-                st.toast(f"Restored {len(restored_history)} analyses and SHA-256 cache.")
+                unlocked = decrypt_workspace_vault(
+                    uploaded_vault.getvalue(),
+                    vault_username,
+                    vault_passphrase,
+                )
+                st.session_state.vault_user = unlocked["username"]
+                st.session_state.vault_api_keys.update(unlocked["api_keys"])
+                st.session_state.vault_resume = unlocked["default_resume"]
+                st.session_state.history = unlocked["history"]
+                st.session_state.cache.update(unlocked["cache"])
+                st.toast(f"Unlocked workspace for {unlocked['username']}.")
                 st.rerun()
             except Exception as exc:
                 st.error(str(exc))
 
-    if st.session_state.history or st.session_state.cache:
-        if st.button("Clear History & Cache", use_container_width=True):
+        if st.button("Prepare Encrypted Vault", use_container_width=True):
+            try:
+                current_resume = st.session_state.get("resume_text_box", st.session_state.vault_resume)
+                encrypted_blob = encrypt_workspace_vault(
+                    username=vault_username,
+                    passphrase=vault_passphrase,
+                    api_keys=st.session_state.vault_api_keys,
+                    default_resume=current_resume,
+                    history=st.session_state.history,
+                    cache=st.session_state.cache,
+                )
+                st.session_state.vault_user = vault_username.strip()
+                st.session_state.ready_vault_blob = encrypted_blob
+                st.session_state.ready_vault_name = f"{vault_username.strip().lower()}_workspace.vault"
+            except Exception as exc:
+                st.error(str(exc))
+
+        if st.session_state.get("ready_vault_blob"):
+            st.download_button(
+                label=f"Download {st.session_state.ready_vault_name}",
+                data=st.session_state.ready_vault_blob.encode("utf-8"),
+                file_name=st.session_state.ready_vault_name,
+                mime="application/json",
+                use_container_width=True,
+            )
+
+    if st.session_state.history or st.session_state.cache or st.session_state.vault_user:
+        if st.button("Lock & Clear Session", use_container_width=True):
             st.session_state.history = []
             st.session_state.cache = {}
-            st.session_state.pop("last_restored_snapshot", None)
+            st.session_state.vault_api_keys = {}
+            st.session_state.vault_resume = ""
+            st.session_state.vault_user = ""
+            st.session_state.pop("ready_vault_blob", None)
             st.rerun()
+
 
 col1, col2 = st.columns(2)
 
@@ -162,12 +211,17 @@ with col1:
         if resume_mode == "A/B Resume Variants (2–5)"
         else "Upload a PDF above or paste your skills, roles, and projects here..."
     )
+    default_resume_val = extracted_resume or (
+        st.session_state.vault_resume if resume_mode != "A/B Resume Variants (2–5)" else ""
+    )
     resume_text = st.text_area(
         "Candidate Resume",
-        value=extracted_resume,
+        value=default_resume_val,
         height=230,
+        key="resume_text_box",
         placeholder=resume_placeholder,
     )
+
 
 with col2:
     job_mode = st.radio(
@@ -213,7 +267,10 @@ with col2:
 
 if st.button("Analyze Fit", type="primary"):
     if not api_key.strip():
-        st.error("Add an API key in the sidebar, .env, or Streamlit Secrets first.")
+        st.error(
+            f"Enter your **{provider['env_key']}** in the sidebar (or unlock your `.vault` workspace) to run analysis."
+        )
+
     elif not job_text.strip():
         st.warning("Please provide at least one job description.")
     elif resume_mode == "A/B Resume Variants (2–5)" and job_mode == "Batch Triage (Multiple Jobs)":

@@ -94,5 +94,7 @@ job-fit/
 * **Stage 10 – Stateless Session Snapshots:** Added Pydantic-validated `.json` export and restore (`parsers.py`, `app.py`) to retain batch history and SHA-256 cache entries across container restarts.
 * **Stage 11 – Layout PDF Parsing, Prompt-Versioned Cache & URL Ingestion (Current):** Fixed `PHONE_PATTERN` date corruption, enabled `pypdf` layout mode, added `PROMPT_VERSION_HASH` to cache keys, and built `extract_text_from_url()` for clean job-page scraping.
 * **Stage 12 – Batch Multi-Job Triage Leaderboard (Current):** Added `split_batch_jobs()` (`parsers.py`) and a multi-posting triage mode (`app.py`) with `1.5s` rate-limit pacing, lexical pre-filtering, SHA-256 deduplication, and descending `match_score` leaderboard ranking.
-* **Stage 13 – Multi-Resume A/B Variant Testing (Current):** Added
+* **Stage 13 – Multi-Resume A/B Variant Testing:** Added `parse_resume_variants()` (`parsers.py`), multi-PDF / `---`-delimited variant ingestion (`app.py`), and a **Winning Variant Comparison Leaderboard** to benchmark 2–5 tailored resumes against a single job posting.
+* **Stage 14 – Live Production QA & Gemini Compatibility Hardening:** Flattened `resume_bullet_rewrites` to `list[str]` to eliminate Gemini `/v1beta/openai/` `HTTP 400` schema rejections, added Python `0–100` score clamping, and stripped `<form>` controls and application footers from Greenhouse/Lever URL fetches (`parsers.py`).
+* **Stage 15 – Strict BYOK & Encrypted Workspace Vault (Current):** Enforced strict Bring-Your-Own-Key (`BYOK`) mode (`app.py`) and built a zero-dependency `PBKDF2-HMAC-SHA256` + `HMAC-SHA256` encrypted `.vault` workspace (`parsers.py`) to persist user API keys, baseline resumes, job history, and SHA-256 cache entries across sessions.
 

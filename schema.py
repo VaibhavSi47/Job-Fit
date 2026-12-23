@@ -1,6 +1,7 @@
 from typing import Literal
 from pydantic import BaseModel, Field
 
+
 class BulletRewrite(BaseModel):
     source_evidence: str = Field(
         description="Exact project, role, or skill phrase from <resume> that this bullet is based on."
@@ -11,6 +12,7 @@ class BulletRewrite(BaseModel):
     rewritten_bullet: str = Field(
         description="Truthful, concise (<28 words) ATS-aligned resume bullet using only verified facts."
     )
+
 
 class JobAnalysis(BaseModel):
     role_title: str = Field(description="Official job title from the posting.")

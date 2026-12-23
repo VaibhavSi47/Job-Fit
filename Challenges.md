@@ -4,6 +4,26 @@ This document tracks architectural bottlenecks, security risks, and reliability 
 
 ---
 
+## Stage 10: Stateless Session Snapshot Persistence
+
+### Issue 11: Ephemeral Container State Loss on Free Cloud Hosting
+* **Stage Identified:** Stage 10 (Production Architecture Review)
+* **Severity:** Medium (User Experience & Cache Durability)
+* **Root Cause:** Streamlit Community Cloud resets `st.session_state` on container sleep or page refresh, wiping evaluated job history and SHA-256 deduplication hashes.
+* **Applied Solution (`parsers.py` & `app.py`):** Implemented Pydantic-validated `.json` session snapshot export and restore in the sidebar, rebuilding `st.session_state.cache` on upload without external database overhead.
+
+---
+
+## Stage 9: Tiered Inference & Pre-LLM Lexical Gate
+
+### Issue 10: Unnecessary Token Burn on Off-Domain Job Postings
+* **Stage Identified:** Stage 9 (Tiered Inference Optimization)
+* **Severity:** Low-Medium (Quota & Latency Efficiency)
+* **Root Cause:** Sending completely unrelated resumes and job descriptions directly to LLM APIs consumed free-tier rate limits and added 5–10s latency for obvious non-matches.
+* **Applied Solution (`parsers.py` & `app.py`):** Implemented a zero-dependency `<2ms` lexical overlap gate (`compute_lexical_overlap`) with a configurable sidebar threshold and manual override toggle.
+
+---
+
 ## Stage 5: Privacy Compliance, Spreadsheet Security, Caching & Dynamic Role Calibration
 
 ### Issue 4: Unredacted PII Leakage to Third-Party Free APIs
@@ -50,12 +70,6 @@ This document tracks architectural bottlenecks, security risks, and reliability 
 * **Applied Solution (`analyzer.py` & `app.py`):**
   1. Added `APIStatusError` handling for HTTP `429` and `503` errors.
   2. Implemented automatic multi-provider failover to **Groq (`openai/gpt-oss-120b`)** whenever `GROQ_API_KEY` is configured in `.env` or `st.secrets`, surfacing failover telemetry in the UI.
-
-### Issue 10: Unnecessary Token Burn on Off-Domain Job Postings
-* **Stage Identified:** Stage 9 (Tiered Inference Optimization)
-* **Severity:** Low-Medium (Quota & Latency Efficiency)
-* **Root Cause:** Sending completely unrelated resumes and job descriptions directly to LLM APIs consumed free-tier rate limits and added 5–10s latency for obvious non-matches.
-* **Applied Solution (`parsers.py` & `app.py`):** Implemented a zero-dependency `<2ms` lexical overlap gate with a configurable sidebar threshold and manual override toggle.
 
 ---
 

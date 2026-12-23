@@ -5,7 +5,13 @@ from dotenv import load_dotenv
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from analyzer import PROVIDERS, analyze_job, get_api_key
-from parsers import compute_lexical_overlap, redact_pii, sanitize_csv_cell
+from parsers import (
+    compute_lexical_overlap,
+    parse_session_snapshot,
+    redact_pii,
+    sanitize_csv_cell,
+    serialize_session_snapshot,
+)
 
 load_dotenv()
 
@@ -56,18 +62,45 @@ TEST_CASES = [
     },
 ]
 
+
 def run_security_unit_checks() -> None:
     sample_pii = "Jane Doe | jane.doe@example.com | +1 (555) 234-5678 | 123 Main Street"
     scrubbed = redact_pii(sample_pii)
     low_score, _ = compute_lexical_overlap("Python FastAPI Docker Postgres", "Registered Nurse ICU Pediatric Care")
     high_score, _ = compute_lexical_overlap("Python FastAPI Docker Postgres", "Python FastAPI Backend Engineer")
-    
+
     assert low_score < 8 and high_score > low_score, f"Lexical gate failed: low={low_score}, high={high_score}"
     assert "[REDACTED_EMAIL]" in scrubbed, "Email redaction failed"
     assert "[REDACTED_PHONE]" in scrubbed, "Phone redaction failed"
     assert "[REDACTED_ADDRESS]" in scrubbed, "Address redaction failed"
     assert sanitize_csv_cell("=cmd|'/C calc'!A0").startswith("'="), "CSV formula sanitization failed"
-    print("Security unit checks passed (PII redaction + CSV formula sanitization).\n")
+
+    sample_row = {
+        "role_title": "Backend Engineer",
+        "job_family": "Software Engineering (SDE)",
+        "seniority": "Mid-Level",
+        "salary_range": "$130k",
+        "required_skills": ["Python"],
+        "nice_to_have_skills": [],
+        "missing_skills": [],
+        "score_reasoning": "Strong Python fit.",
+        "match_score": 90,
+        "tailored_pitch": "Experienced Python engineer. Ready to ship APIs.",
+        "resume_bullet_rewrites": [
+            {
+                "source_evidence": "Built REST APIs with FastAPI",
+                "target_keyword": "Python APIs",
+                "rewritten_bullet": "Engineered Python REST APIs using FastAPI.",
+            }
+        ],
+        "cache_key": "abc123hash",
+    }
+    snap_str = serialize_session_snapshot([sample_row], {"abc123hash": sample_row})
+    restored_hist, restored_cache = parse_session_snapshot(snap_str.encode("utf-8"))
+    assert len(restored_hist) == 1 and "abc123hash" in restored_cache, "Session snapshot round-trip failed"
+
+    print("Security & determinism unit checks passed (PII, CSV, lexical gate, JSON snapshot).\n")
+
 
 def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
     run_security_unit_checks()
@@ -129,6 +162,7 @@ def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:
     print(f"\nEval Summary: {passed}/{len(TEST_CASES)} passed.")
     if passed != len(TEST_CASES):
         sys.exit(1)
+
 
 if __name__ == "__main__":
     run_evals()

@@ -3,7 +3,14 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from analyzer import PROVIDERS, analyze_job, compute_cache_key, get_api_key
-from parsers import compute_lexical_overlap, extract_text_from_pdf, redact_pii, sanitize_csv_cell
+from parsers import (
+    compute_lexical_overlap,
+    extract_text_from_pdf,
+    parse_session_snapshot,
+    redact_pii,
+    sanitize_csv_cell,
+    serialize_session_snapshot,
+)
 
 load_dotenv()
 
@@ -63,11 +70,46 @@ with st.sidebar:
         value=False,
     )
 
+    st.divider()
+    st.subheader("Session Snapshot ($0 Persistence)")
+
+    if st.session_state.history:
+        snapshot_json = serialize_session_snapshot(
+            st.session_state.history,
+            st.session_state.cache,
+        )
+        st.download_button(
+            label="Export Session (.json)",
+            data=snapshot_json.encode("utf-8"),
+            file_name="job_fit_session.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+
+    uploaded_snapshot = st.file_uploader(
+        "Restore Session (.json)",
+        type=["json"],
+        key="snapshot_uploader",
+        help="Restores evaluated job history and SHA-256 cache without re-querying APIs.",
+    )
+    if uploaded_snapshot is not None:
+        snapshot_sig = f"{uploaded_snapshot.name}:{uploaded_snapshot.size}"
+        if st.session_state.get("last_restored_snapshot") != snapshot_sig:
+            try:
+                restored_history, restored_cache = parse_session_snapshot(uploaded_snapshot.getvalue())
+                st.session_state.history = restored_history
+                st.session_state.cache.update(restored_cache)
+                st.session_state.last_restored_snapshot = snapshot_sig
+                st.toast(f"Restored {len(restored_history)} analyses and SHA-256 cache.")
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
 
     if st.session_state.history or st.session_state.cache:
         if st.button("Clear History & Cache", use_container_width=True):
             st.session_state.history = []
             st.session_state.cache = {}
+            st.session_state.pop("last_restored_snapshot", None)
             st.rerun()
 
 col1, col2 = st.columns(2)
@@ -118,6 +160,7 @@ if st.button("Analyze Fit", type="primary"):
         st.warning("Please provide both a resume and a job description.")
     else:
         prepared_resume = redact_pii(resume_text) if auto_redact_pii else resume_text
+
         overlap_score, shared_terms = compute_lexical_overlap(prepared_resume, job_text)
         if overlap_score < min_lexical_overlap and not force_llm_override:
             st.warning(
@@ -211,36 +254,3 @@ if st.session_state.history:
 
     if show_raw_json:
         display_json = {k: v for k, v in latest.items() if k != "cache_key"}
-        st.json(display_json)
-
-    st.subheader("Exported Batch History")
-    export_rows = [{k: v for k, v in r.items() if k != "cache_key"} for r in st.session_state.history]
-    df = pd.DataFrame(export_rows)
-
-    for list_col in ["required_skills", "nice_to_have_skills", "missing_skills"]:
-        if list_col in df.columns:
-            df[list_col] = df[list_col].apply(
-                lambda v: " | ".join(v) if isinstance(v, list) else v
-            )
-
-    if "resume_bullet_rewrites" in df.columns:
-        df["resume_bullet_rewrites"] = df["resume_bullet_rewrites"].apply(
-            lambda v: " | ".join(
-                f"[{item['target_keyword']}] {item['rewritten_bullet']} (Source: {item['source_evidence']})"
-                if isinstance(item, dict)
-                else str(item)
-                for item in v
-            )
-            if isinstance(v, list)
-            else v
-        )
-
-    st.dataframe(df, use_container_width=True)
-
-    safe_df = df.map(sanitize_csv_cell)
-    st.download_button(
-        label="Download Sanitized CSV",
-        data=safe_df.to_csv(index=False).encode("utf-8"),
-        file_name="job_fit_results.csv",
-        mime="text/csv",
-    )

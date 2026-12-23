@@ -54,7 +54,7 @@ SYSTEM_PROMPT = (
     "- 0-24: Completely unrelated domain.\n\n"
     "STEP 4 — TAILORED PITCH:\n"
     "Write `tailored_pitch` in exactly 2 concrete sentences: Sentence 1 maps the candidate's strongest verified project/skill "
-    "to the role's primary technical need; Sentence 2 highlights domain adaptability or measurable impact without buzzwords."
+    "to the role's primary technical need; Sentence 2 highlights domain adaptability or measurable impact without buzzwords.\n\n"
     "STEP 5 — EVIDENCE-LOCKED ATS BULLET REWRITES:\n"
     "Generate 2 to 3 `resume_bullet_rewrites` that bridge verified experience from <resume> to high-priority keywords in <job_description>.\n"
     "STRICT GROUNDING & ANTI-HALLUCINATION RULES:\n"
@@ -64,8 +64,8 @@ SYSTEM_PROMPT = (
     "3. Honest Adjacent Framing: Never claim direct experience with a tool in `missing_skills` "
     "(e.g., if <resume> has Docker and <job_description> asks for Kubernetes, frame as 'containerized services with Docker for orchestration-ready deployment', NOT 'deployed on Kubernetes').\n"
     "4. Concise Engineering Style: Start with a strong active verb, keep each bullet under 28 words, and ban filler buzzwords ('spearheaded', 'synergized', 'passionate', 'cutting-edge')."
-
 )
+
 
 def get_api_key(provider_name: str, st_secrets: dict | None = None) -> str:
     env_key = PROVIDERS[provider_name]["env_key"]
@@ -75,13 +75,16 @@ def get_api_key(provider_name: str, st_secrets: dict | None = None) -> str:
         return st_secrets[env_key]
     return ""
 
+
 def _sanitize_block(text: str, max_chars: int = MAX_INPUT_CHARS) -> str:
     cleaned = text.replace("</resume>", "").replace("</job_description>", "").strip()
     return cleaned[:max_chars]
 
+
 def compute_cache_key(resume_text: str, job_text: str, provider_name: str, model: str) -> str:
     payload = f"{provider_name}|{model.strip()}|{_sanitize_block(resume_text)}|{_sanitize_block(job_text)}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
 
 def _call_provider(safe_resume: str, safe_job: str, api_key: str, base_url: str, model: str) -> tuple[JobAnalysis, dict]:
     client = OpenAI(
@@ -113,6 +116,7 @@ def _call_provider(safe_resume: str, safe_job: str, api_key: str, base_url: str,
         "latency_sec": latency_sec,
         "total_tokens": getattr(usage, "total_tokens", None) if usage else None,
     }
+
 
 def analyze_job(
     job_description: str,

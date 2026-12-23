@@ -25,6 +25,19 @@ st.set_page_config(
     layout="wide",
 )
 
+st.markdown(
+    """
+    <style>
+        [data-testid="stToolbar"] { visibility: hidden; height: 0%; position: fixed; }
+        [data-testid="stDecoration"] { display: none; }
+        .stAppDeployButton { display: none; }
+        #MainMenu { visibility: hidden; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
 if "history" not in st.session_state:
     st.session_state.history = []
 if "cache" not in st.session_state:

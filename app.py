@@ -8,7 +8,6 @@ from parsers import (
     extract_text_from_pdf,
     parse_session_snapshot,
     redact_pii,
-    sanitize_csv_cell,
     serialize_session_snapshot,
 )
 

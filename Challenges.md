@@ -4,6 +4,34 @@ This document tracks architectural bottlenecks, security risks, and reliability 
 
 ---
 
+## Stage 11: Regex Boundary Precision, Layout PDF Parsing, Cache Versioning & URL Ingestion
+
+### Issue 13: Over-Broad Phone Regex Corrupting Employment Date Ranges
+* **Stage Identified:** Stage 11 (Senior Code & Data Integrity Audit)
+* **Severity:** High (Silent Data Loss & Seniority Degradation)
+* **Root Cause:** The original `PHONE_PATTERN` made all international and area-code groups optional, causing it to match employment date ranges like `2021 - 2024` and replace them with `[REDACTED_PHONE]`. Stripping employment years prevented the LLM from accurately assessing candidate tenure.
+* **Applied Solution (`parsers.py` & `tests/eval.py`):** Tightened `PHONE_PATTERN` with negative lookbehind/lookahead boundaries (`(?<!\d)...(?!\d)`) requiring either an explicit `+` prefix, parenthesized area code, or standard 10-digit grouping, and added a regression test asserting `2021 - 2024` survives redaction intact.
+
+### Issue 14: Garbled Reading Order on Multi-Column PDF Resumes
+* **Stage Identified:** Stage 11 (Senior Code & Data Integrity Audit)
+* **Severity:** Medium (Extraction Accuracy)
+* **Root Cause:** Default `pypdf` stream extraction (`page.extract_text()`) interleaved lines horizontally across two-column resume templates, mixing sidebar skills with main work-experience descriptions.
+* **Applied Solution (`parsers.py`):** Switched to `page.extract_text(extraction_mode="layout")` with whitespace normalization and a backward-compatible fallback, keeping column blocks coherent.
+
+### Issue 15: Stale Cache Hits Across Prompt & Schema Upgrades
+* **Stage Identified:** Stage 11 (Senior Code & Cache Integrity Audit)
+* **Severity:** Medium (Data Consistency)
+* **Root Cause:** `compute_cache_key()` hashed `(provider, model, resume, job)` without hashing `SYSTEM_PROMPT`. Restoring an older `.json` session snapshot after a prompt or schema upgrade served stale cached outputs instead of re-evaluating.
+* **Applied Solution (`analyzer.py`):** Added `PROMPT_VERSION_HASH` (8-char SHA-256 digest of `SYSTEM_PROMPT`) into `compute_cache_key()` so any prompt revision automatically invalidates outdated cache entries.
+
+### Issue 16: Boilerplate Noise When Copy-Pasting Job Postings from Web Pages
+* **Stage Identified:** Stage 11 (Real-World Workflow Enhancement)
+* **Severity:** Low-Medium (Input Signal Quality)
+* **Root Cause:** Copy-pasting full browser pages often included `<nav>`, `<footer>`, cookie banners, and "Similar Jobs" sidebars, polluting `required_skills` with unrelated keywords.
+* **Applied Solution (`parsers.py` & `app.py`):** Built a zero-dependency `_JobPageTextExtractor(HTMLParser)` and `extract_text_from_url()` to fetch job URLs, strip non-content HTML tags, and surface clean posting text with graceful fallback guidance for JS-rendered or login-walled boards.
+
+---
+
 ## Stage 10: Stateless Session Snapshot Persistence
 
 ### Issue 11: Ephemeral Container State Loss on Free Cloud Hosting
@@ -21,6 +49,16 @@ This document tracks architectural bottlenecks, security risks, and reliability 
 * **Severity:** Low-Medium (Quota & Latency Efficiency)
 * **Root Cause:** Sending completely unrelated resumes and job descriptions directly to LLM APIs consumed free-tier rate limits and added 5–10s latency for obvious non-matches.
 * **Applied Solution (`parsers.py` & `app.py`):** Implemented a zero-dependency `<2ms` lexical overlap gate (`compute_lexical_overlap`) with a configurable sidebar threshold and manual override toggle.
+
+---
+
+## Stage 8: Traceable ATS Bullet Rewrites & Anti-Hallucination Guardrails
+
+### Issue 12: Metric & Skill Fabrication in Unconstrained Bullet Rewrites
+* **Stage Identified:** Stage 8 (Single-Pass ATS Rewrite Audit)
+* **Severity:** Medium-High (Factual Grounding & Candidate Safety)
+* **Root Cause:** Unconstrained resume-rewrite prompts encourage LLMs to invent quantified metrics or claim direct experience with tools listed in `missing_skills` (e.g., claiming Kubernetes experience when the resume only lists Docker).
+* **Applied Solution (`schema.py`, `analyzer.py` & `tests/eval.py`):** Replaced plain-string bullets with a typed `BulletRewrite` sub-model (`source_evidence`, `target_keyword`, `rewritten_bullet`), added strict anti-fabrication rules in `STEP 5` of `SYSTEM_PROMPT`, and enforced adversarial CI assertions in `tests/eval.py`.
 
 ---
 

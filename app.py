@@ -57,6 +57,12 @@ st.caption(
     "Upload a PDF resume (or paste text) and evaluate single URLs, pasted postings, "
     "or multi-job batches with strict Pydantic v2 validation and sanitized CSV exports."
 )
+st.info(
+    "**How to Use:** **1.** Paste your free Gemini/Groq API key in the left sidebar (held strictly in browser memory). "
+    "**2.** Upload your resume PDF or paste text on the left, then paste or fetch a job posting on the right. "
+    "**3.** Click **Analyze Fit**—or expand **Encrypted Workspace Vault** in the sidebar to save your key, resume, and history locally."
+)
+
 
 with st.sidebar:
     st.header("Provider & Privacy Settings")
@@ -112,7 +118,7 @@ with st.sidebar:
         vault_username = st.text_input(
             "Workspace Username",
             value=st.session_state.vault_user,
-            placeholder="e.g. vaibhav",
+            placeholder="e.g. Alice",
             key="vault_user_input",
         )
         vault_passphrase = st.text_input(

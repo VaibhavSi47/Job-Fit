@@ -1,3 +1,4 @@
+import time
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -11,6 +12,7 @@ from parsers import (
     redact_pii,
     sanitize_csv_cell,
     serialize_session_snapshot,
+    split_batch_jobs,
 )
 
 load_dotenv()
@@ -30,8 +32,8 @@ if "fetched_job_text" not in st.session_state:
 
 st.title("AI Job-Fit & Schema Extraction Pipeline")
 st.caption(
-    "Upload a PDF resume (or paste text) and fetch or paste a job posting to extract strict "
-    "Pydantic-validated JSON, score fit across any tech role, and export sanitized CSVs."
+    "Upload a PDF resume (or paste text) and evaluate single URLs, pasted postings, "
+    "or multi-job batches with strict Pydantic v2 validation and sanitized CSV exports."
 )
 
 with st.sidebar:
@@ -151,7 +153,7 @@ with col1:
 with col2:
     job_mode = st.radio(
         "Job Posting Input Method",
-        ["Paste Text", "Fetch Job URL"],
+        ["Paste Text", "Fetch Job URL", "Batch Triage (Multiple Jobs)"],
         horizontal=True,
     )
 
@@ -160,7 +162,7 @@ with col2:
         with url_col:
             job_url = st.text_input(
                 "Job Posting URL",
-                placeholder="https://greenhouse.io... or company careers page",
+                placeholder="https://boards.greenhouse.io/... or company careers page",
                 label_visibility="collapsed",
             )
         with btn_col:
@@ -178,66 +180,125 @@ with col2:
                     except Exception as exc:
                         st.error(str(exc))
 
+    job_placeholder = (
+        "Paste 2-10 job descriptions separated by --- on its own line..."
+        if job_mode == "Batch Triage (Multiple Jobs)"
+        else "Paste the job posting text here (or fetch from a URL above)..."
+    )
     job_text = st.text_area(
         "Job Description",
         value=st.session_state.fetched_job_text if job_mode == "Fetch Job URL" else "",
         height=230 if job_mode == "Fetch Job URL" else 295,
-        placeholder="Paste the job posting text here (or fetch from a URL above)...",
+        placeholder=job_placeholder,
     )
 
 if st.button("Analyze Fit", type="primary"):
     if not api_key.strip():
         st.error("Add an API key in the sidebar, .env, or Streamlit Secrets first.")
     elif not resume_text.strip() or not job_text.strip():
-        st.warning("Please provide both a resume and a job description.")
+        st.warning("Please provide both a resume and at least one job description.")
     else:
         prepared_resume = redact_pii(resume_text) if auto_redact_pii else resume_text
 
-        overlap_score, shared_terms = compute_lexical_overlap(prepared_resume, job_text)
-        if overlap_score < min_lexical_overlap and not force_llm_override:
-            st.warning(
-                f"**Pre-LLM Gate Triggered (`0` tokens used):** Baseline technical keyword overlap is "
-                f"**{overlap_score}%** (threshold: **{min_lexical_overlap}%**). "
-                f"Shared terms: `{', '.join(shared_terms) or 'None'}`. "
-                "Enable **Bypass lexical gate** in the sidebar to force full LLM analysis."
+        try:
+            postings = (
+                split_batch_jobs(job_text)
+                if job_mode == "Batch Triage (Multiple Jobs)"
+                else [job_text.strip()]
             )
+        except ValueError as exc:
+            st.warning(str(exc))
             st.stop()
 
-        cache_key = compute_cache_key(prepared_resume, job_text, provider_name, model)
+        batch_results = []
+        progress_bar = st.progress(0, text="Starting evaluation...") if len(postings) > 1 else None
 
-        if cache_key in st.session_state.cache:
-            cached_row = dict(st.session_state.cache[cache_key])
-            cached_row["latency_sec"] = 0.0
-            cached_row["total_tokens"] = 0
-            cached_row["cached"] = True
-            st.toast("Loaded identical analysis from SHA-256 cache (0 tokens used).")
-            if not st.session_state.history or st.session_state.history[-1].get("cache_key") != cache_key:
-                st.session_state.history.append(cached_row)
-        else:
-            with st.spinner("Classifying role, extracting skills, and validating schema..."):
-                try:
-                    result, telemetry = analyze_job(
-                        job_description=job_text,
-                        my_resume=prepared_resume,
-                        api_key=api_key.strip(),
-                        base_url=provider["base_url"],
-                        model=model.strip(),
-                        groq_fallback_key=groq_fallback_key,
-                    )
-                    row = result.model_dump()
-                    row["provider"] = "Groq (Fallback)" if telemetry.get("fallback_used") else provider_name
-                    row["model"] = telemetry.get("actual_model", model.strip())
-                    row["latency_sec"] = telemetry["latency_sec"]
-                    row["total_tokens"] = telemetry["total_tokens"]
-                    row["cached"] = False
-                    row["fallback_used"] = telemetry.get("fallback_used", False)
-                    row["cache_key"] = cache_key
-                    st.session_state.cache[cache_key] = row
+        for idx, single_job in enumerate(postings):
+            if progress_bar:
+                progress_bar.progress(idx / len(postings), text=f"Evaluating job {idx + 1} of {len(postings)}...")
+
+            overlap_score, shared_terms = compute_lexical_overlap(prepared_resume, single_job)
+            if overlap_score < min_lexical_overlap and not force_llm_override:
+                msg = (
+                    f"Job #{idx + 1}: Skipped by Pre-LLM Gate ({overlap_score}% overlap < {min_lexical_overlap}% threshold; "
+                    f"shared: {', '.join(shared_terms) or 'None'})."
+                )
+                if len(postings) == 1:
+                    st.warning(f"**Pre-LLM Gate Triggered (`0` tokens used):** {msg}")
+                    st.stop()
+                else:
+                    st.info(msg)
+                    continue
+
+            cache_key = compute_cache_key(prepared_resume, single_job, provider_name, model)
+
+            if cache_key in st.session_state.cache:
+                row = dict(st.session_state.cache[cache_key])
+                row["latency_sec"] = 0.0
+                row["total_tokens"] = 0
+                row["cached"] = True
+                if len(postings) == 1:
+                    st.toast("Loaded identical analysis from SHA-256 cache (0 tokens used).")
+                if not st.session_state.history or st.session_state.history[-1].get("cache_key") != cache_key:
                     st.session_state.history.append(row)
-                    if telemetry.get("fallback_used"):
-                        st.toast("Primary provider returned 503/429 — automatically failed over to Groq.")
-                except Exception as exc:
-                    st.error(f"Extraction failed: {exc}")
+                batch_results.append(row)
+            else:
+                spinner_msg = (
+                    f"Analyzing job {idx + 1}/{len(postings)}..."
+                    if len(postings) > 1
+                    else "Classifying role, extracting skills, and validating schema..."
+                )
+                with st.spinner(spinner_msg):
+                    try:
+                        result, telemetry = analyze_job(
+                            job_description=single_job,
+                            my_resume=prepared_resume,
+                            api_key=api_key.strip(),
+                            base_url=provider["base_url"],
+                            model=model.strip(),
+                            groq_fallback_key=groq_fallback_key,
+                        )
+                        row = result.model_dump()
+                        row["provider"] = "Groq (Fallback)" if telemetry.get("fallback_used") else provider_name
+                        row["model"] = telemetry.get("actual_model", model.strip())
+                        row["latency_sec"] = telemetry["latency_sec"]
+                        row["total_tokens"] = telemetry["total_tokens"]
+                        row["cached"] = False
+                        row["fallback_used"] = telemetry.get("fallback_used", False)
+                        row["cache_key"] = cache_key
+                        st.session_state.cache[cache_key] = row
+                        st.session_state.history.append(row)
+                        batch_results.append(row)
+
+                        if telemetry.get("fallback_used") and len(postings) == 1:
+                            st.toast("Primary provider returned 503/429 — automatically failed over to Groq.")
+
+                        if idx < len(postings) - 1:
+                            time.sleep(1.5)
+                    except Exception as exc:
+                        st.error(f"Job #{idx + 1} extraction failed: {exc}")
+
+        if progress_bar:
+            progress_bar.progress(1.0, text="Batch triage complete!")
+
+        if len(batch_results) > 1:
+            st.divider()
+            st.subheader("Batch Triage Leaderboard (Ranked by Match Score)")
+            ranked = sorted(batch_results, key=lambda r: r["match_score"], reverse=True)
+            leaderboard_df = pd.DataFrame([
+                {
+                    "Rank": i + 1,
+                    "Match Score": r["match_score"],
+                    "Role Title": r["role_title"],
+                    "Job Family": r["job_family"],
+                    "Seniority": r["seniority"],
+                    "Salary": r["salary_range"],
+                    "Missing Skills": " | ".join(r["missing_skills"]) or "None",
+                    "Source": "SHA-256 Cache" if r.get("cached") else r["provider"],
+                }
+                for i, r in enumerate(ranked)
+            ])
+            st.dataframe(leaderboard_df, use_container_width=True, hide_index=True)
 
 if st.session_state.history:
     latest = st.session_state.history[-1]

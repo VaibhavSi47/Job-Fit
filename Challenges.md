@@ -3,6 +3,15 @@
 This document tracks architectural bottlenecks, security risks, and reliability issues identified during development, along with the production fixes applied at each stage.
 
 ---
+## Stage 12: Batch Multi-Job Triage & Quota-Aware Pacing
+
+### Issue 17: Sequential Single-Job Friction & Free-Tier RPM Burst Limits
+* **Stage Identified:** Stage 12 (Workflow & Rate-Limit Audit)
+* **Severity:** Medium (User Throughput & Quota Stability)
+* **Root Cause:** Evaluating multiple open roles required manual one-by-one submissions, while firing unthrottled back-to-back requests triggered free-tier requests-per-minute (`429`) throttling.
+* **Applied Solution (`parsers.py` & `app.py`):** Added `split_batch_jobs()` (capped at 10 postings per run) with `<2ms` lexical pre-filtering, SHA-256 cache hits, `1.5s` pacing between live API calls, and a sorted Top-Match Leaderboard.
+
+---
 
 ## Stage 11: Regex Boundary Precision, Layout PDF Parsing, Cache Versioning & URL Ingestion
 

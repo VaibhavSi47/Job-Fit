@@ -8,6 +8,8 @@ from urllib.request import Request, urlopen
 from pypdf import PdfReader
 from schema import JobAnalysis
 
+MAX_BATCH_JOBS = 10
+
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 
 # Requires explicit international '+' prefix, parenthesized area code, or standard 10-digit grouping
@@ -85,7 +87,6 @@ def extract_text_from_pdf(file_bytes: bytes, auto_redact: bool = True) -> str:
             text = page.extract_text() or ""
 
         if text.strip():
-            # Collapse excessive horizontal layout spacing while preserving column line breaks
             cleaned_lines = [re.sub(r"[ \t]{3,}", "  ", line).rstrip() for line in text.splitlines()]
             pages.append("\n".join(line for line in cleaned_lines if line.strip()))
 
@@ -135,6 +136,20 @@ def extract_text_from_url(url: str, timeout: float = 12.0) -> str:
             "Please switch to 'Paste Text' and paste the job description manually."
         )
     return clean_text
+
+
+def split_batch_jobs(raw_batch_text: str) -> list[str]:
+    chunks = re.split(r"\n\s*---+\s*\n", raw_batch_text.strip())
+    cleaned = [c.strip() for c in chunks if c.strip()]
+    if not cleaned:
+        raise ValueError(
+            "No valid job postings found. Separate multiple job descriptions with '---' on its own line."
+        )
+    if len(cleaned) > MAX_BATCH_JOBS:
+        raise ValueError(
+            f"Batch limit exceeded ({len(cleaned)} jobs). Please submit at most {MAX_BATCH_JOBS} postings per batch."
+        )
+    return cleaned
 
 
 def sanitize_csv_cell(value: object) -> object:

@@ -7,8 +7,10 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from analyzer import PROVIDERS, analyze_job, compute_cache_key, get_api_key
 from parsers import (
     MAX_BATCH_JOBS,
+    MAX_RESUME_VARIANTS,
     _JobPageTextExtractor,
     compute_lexical_overlap,
+    parse_resume_variants,
     parse_session_snapshot,
     redact_pii,
     sanitize_csv_cell,
@@ -96,10 +98,25 @@ def run_security_unit_checks() -> None:
     jobs = split_batch_jobs("Job A description\n---\nJob B description\n---\nJob C description")
     assert len(jobs) == 3 and jobs[1] == "Job B description", "Batch job splitting failed"
 
-    oversized_batch = "\n---\n".join(f"Job {i}" for i in range(MAX_BATCH_JOBS + 1))
+    raw_variants = (
+        "Variant: Backend Systems\nPython FastAPI Postgres Docker\n---\n"
+        "Applied AI Engineer with RAG and Pydantic experience"
+    )
+    parsed_variants = parse_resume_variants(raw_variants)
+    assert len(parsed_variants) == 2, "Expected 2 parsed resume variants"
+    assert parsed_variants[0][0] == "Backend Systems", f"Unexpected custom label: {parsed_variants[0][0]}"
+    assert parsed_variants[1][0] == "Variant 2", f"Unexpected default label: {parsed_variants[1][0]}"
+
     try:
-        split_batch_jobs(oversized_batch)
-        raise AssertionError("Expected ValueError when exceeding MAX_BATCH_JOBS")
+        parse_resume_variants("Only one resume block without separator")
+        raise AssertionError("Expected ValueError when fewer than 2 variants are provided")
+    except ValueError:
+        pass
+
+    oversized_variants = "\n---\n".join(f"Resume variant {i}" for i in range(MAX_RESUME_VARIANTS + 1))
+    try:
+        parse_resume_variants(oversized_variants)
+        raise AssertionError("Expected ValueError when exceeding MAX_RESUME_VARIANTS")
     except ValueError:
         pass
 

@@ -94,5 +94,5 @@ job-fit/
 * **Stage 10 – Stateless Session Snapshots:** Added Pydantic-validated `.json` export and restore (`parsers.py`, `app.py`) to retain batch history and SHA-256 cache entries across container restarts.
 * **Stage 11 – Layout PDF Parsing, Prompt-Versioned Cache & URL Ingestion (Current):** Fixed `PHONE_PATTERN` date corruption, enabled `pypdf` layout mode, added `PROMPT_VERSION_HASH` to cache keys, and built `extract_text_from_url()` for clean job-page scraping.
 * **Stage 12 – Batch Multi-Job Triage Leaderboard (Current):** Added `split_batch_jobs()` (`parsers.py`) and a multi-posting triage mode (`app.py`) with `1.5s` rate-limit pacing, lexical pre-filtering, SHA-256 deduplication, and descending `match_score` leaderboard ranking.
-
+* **Stage 13 – Multi-Resume A/B Variant Testing (Current):** Added
 

@@ -5,9 +5,11 @@ from dotenv import load_dotenv
 
 from analyzer import PROVIDERS, analyze_job, compute_cache_key, get_api_key
 from parsers import (
+    MAX_RESUME_VARIANTS,
     compute_lexical_overlap,
     extract_text_from_pdf,
     extract_text_from_url,
+    parse_resume_variants,
     parse_session_snapshot,
     redact_pii,
     sanitize_csv_cell,
@@ -122,10 +124,11 @@ col1, col2 = st.columns(2)
 with col1:
     resume_mode = st.radio(
         "Resume Input Method",
-        ["Upload PDF", "Paste Text"],
+        ["Upload PDF", "Paste Text", "A/B Resume Variants (2–5)"],
         horizontal=True,
     )
     extracted_resume = ""
+    uploaded_variant_pdfs = []
 
     if resume_mode == "Upload PDF":
         uploaded_file = st.file_uploader(
@@ -143,11 +146,27 @@ with col1:
             except Exception as exc:
                 st.error(str(exc))
 
+    elif resume_mode == "A/B Resume Variants (2–5)":
+        uploaded_variant_pdfs = st.file_uploader(
+            f"Upload 2–{MAX_RESUME_VARIANTS} Resume PDFs (or paste variants separated by --- below)",
+            type=["pdf"],
+            accept_multiple_files=True,
+            key="variant_pdf_uploader",
+        )
+        if uploaded_variant_pdfs:
+            st.info(f"{len(uploaded_variant_pdfs)} PDF variant(s) queued for A/B comparison.")
+
+    resume_placeholder = (
+        "Optional if PDFs uploaded above—otherwise paste 2–5 resume variants separated by --- on its own line "
+        "(start a block with 'Variant: Backend' to label it)..."
+        if resume_mode == "A/B Resume Variants (2–5)"
+        else "Upload a PDF above or paste your skills, roles, and projects here..."
+    )
     resume_text = st.text_area(
         "Candidate Resume",
         value=extracted_resume,
         height=230,
-        placeholder="Upload a PDF above or paste your skills, roles, and projects here...",
+        placeholder=resume_placeholder,
     )
 
 with col2:
@@ -195,12 +214,39 @@ with col2:
 if st.button("Analyze Fit", type="primary"):
     if not api_key.strip():
         st.error("Add an API key in the sidebar, .env, or Streamlit Secrets first.")
-    elif not resume_text.strip() or not job_text.strip():
-        st.warning("Please provide both a resume and at least one job description.")
+    elif not job_text.strip():
+        st.warning("Please provide at least one job description.")
+    elif resume_mode == "A/B Resume Variants (2–5)" and job_mode == "Batch Triage (Multiple Jobs)":
+        st.warning("Use **A/B Resume Variants** against a single job posting (switch Job Posting mode to Paste Text or Fetch Job URL).")
     else:
-        prepared_resume = redact_pii(resume_text) if auto_redact_pii else resume_text
-
+        variants: list[tuple[str, str]] = []
         try:
+            if resume_mode == "A/B Resume Variants (2–5)":
+                if uploaded_variant_pdfs:
+                    if len(uploaded_variant_pdfs) < 2 or len(uploaded_variant_pdfs) > MAX_RESUME_VARIANTS:
+                        raise ValueError(
+                            f"Upload between 2 and {MAX_RESUME_VARIANTS} PDF files (received {len(uploaded_variant_pdfs)})."
+                        )
+                    for pdf_file in uploaded_variant_pdfs:
+                        extracted = extract_text_from_pdf(
+                            pdf_file.getvalue(),
+                            auto_redact=auto_redact_pii,
+                        )
+                        variants.append((pdf_file.name, extracted))
+                else:
+                    if not resume_text.strip():
+                        raise ValueError("Upload 2–5 PDFs or paste 2–5 resume variants separated by '---'.")
+                    raw_variants = parse_resume_variants(resume_text)
+                    variants = [
+                        (label, redact_pii(text) if auto_redact_pii else text)
+                        for label, text in raw_variants
+                    ]
+            else:
+                if not resume_text.strip():
+                    raise ValueError("Please provide your candidate resume.")
+                prepared = redact_pii(resume_text) if auto_redact_pii else resume_text
+                variants = [("Primary Resume", prepared)]
+
             postings = (
                 split_batch_jobs(job_text)
                 if job_mode == "Batch Triage (Multiple Jobs)"
@@ -210,20 +256,30 @@ if st.button("Analyze Fit", type="primary"):
             st.warning(str(exc))
             st.stop()
 
-        batch_results = []
-        progress_bar = st.progress(0, text="Starting evaluation...") if len(postings) > 1 else None
+        is_ab_mode = resume_mode == "A/B Resume Variants (2–5)"
+        eval_pairs = (
+            [(label, res_txt, postings[0]) for label, res_txt in variants]
+            if is_ab_mode
+            else [("Primary Resume", variants[0][1], job_txt) for job_txt in postings]
+        )
 
-        for idx, single_job in enumerate(postings):
+        run_results = []
+        total_items = len(eval_pairs)
+        progress_bar = st.progress(0, text="Starting evaluation...") if total_items > 1 else None
+
+        for idx, (variant_label, prepared_resume, single_job) in enumerate(eval_pairs):
             if progress_bar:
-                progress_bar.progress(idx / len(postings), text=f"Evaluating job {idx + 1} of {len(postings)}...")
+                item_noun = f"variant '{variant_label}'" if is_ab_mode else f"job {idx + 1}"
+                progress_bar.progress(idx / total_items, text=f"Evaluating {item_noun} ({idx + 1}/{total_items})...")
 
             overlap_score, shared_terms = compute_lexical_overlap(prepared_resume, single_job)
             if overlap_score < min_lexical_overlap and not force_llm_override:
+                label_prefix = f"Variant '{variant_label}'" if is_ab_mode else f"Job #{idx + 1}"
                 msg = (
-                    f"Job #{idx + 1}: Skipped by Pre-LLM Gate ({overlap_score}% overlap < {min_lexical_overlap}% threshold; "
+                    f"{label_prefix}: Skipped by Pre-LLM Gate ({overlap_score}% overlap < {min_lexical_overlap}% threshold; "
                     f"shared: {', '.join(shared_terms) or 'None'})."
                 )
-                if len(postings) == 1:
+                if total_items == 1:
                     st.warning(f"**Pre-LLM Gate Triggered (`0` tokens used):** {msg}")
                     st.stop()
                 else:
@@ -234,18 +290,19 @@ if st.button("Analyze Fit", type="primary"):
 
             if cache_key in st.session_state.cache:
                 row = dict(st.session_state.cache[cache_key])
+                row["resume_variant"] = variant_label
                 row["latency_sec"] = 0.0
                 row["total_tokens"] = 0
                 row["cached"] = True
-                if len(postings) == 1:
+                if total_items == 1:
                     st.toast("Loaded identical analysis from SHA-256 cache (0 tokens used).")
                 if not st.session_state.history or st.session_state.history[-1].get("cache_key") != cache_key:
                     st.session_state.history.append(row)
-                batch_results.append(row)
+                run_results.append(row)
             else:
                 spinner_msg = (
-                    f"Analyzing job {idx + 1}/{len(postings)}..."
-                    if len(postings) > 1
+                    f"Evaluating {variant_label} ({idx + 1}/{total_items})..."
+                    if total_items > 1
                     else "Classifying role, extracting skills, and validating schema..."
                 )
                 with st.spinner(spinner_msg):
@@ -259,6 +316,7 @@ if st.button("Analyze Fit", type="primary"):
                             groq_fallback_key=groq_fallback_key,
                         )
                         row = result.model_dump()
+                        row["resume_variant"] = variant_label
                         row["provider"] = "Groq (Fallback)" if telemetry.get("fallback_used") else provider_name
                         row["model"] = telemetry.get("actual_model", model.strip())
                         row["latency_sec"] = telemetry["latency_sec"]
@@ -268,37 +326,58 @@ if st.button("Analyze Fit", type="primary"):
                         row["cache_key"] = cache_key
                         st.session_state.cache[cache_key] = row
                         st.session_state.history.append(row)
-                        batch_results.append(row)
+                        run_results.append(row)
 
-                        if telemetry.get("fallback_used") and len(postings) == 1:
+                        if telemetry.get("fallback_used") and total_items == 1:
                             st.toast("Primary provider returned 503/429 — automatically failed over to Groq.")
 
-                        if idx < len(postings) - 1:
+                        if idx < total_items - 1:
                             time.sleep(1.5)
                     except Exception as exc:
-                        st.error(f"Job #{idx + 1} extraction failed: {exc}")
+                        st.error(f"Evaluation #{idx + 1} ({variant_label}) failed: {exc}")
 
         if progress_bar:
-            progress_bar.progress(1.0, text="Batch triage complete!")
+            progress_bar.progress(1.0, text="Evaluation complete!")
 
-        if len(batch_results) > 1:
+        if len(run_results) > 1:
             st.divider()
-            st.subheader("Batch Triage Leaderboard (Ranked by Match Score)")
-            ranked = sorted(batch_results, key=lambda r: r["match_score"], reverse=True)
-            leaderboard_df = pd.DataFrame([
-                {
-                    "Rank": i + 1,
-                    "Match Score": r["match_score"],
-                    "Role Title": r["role_title"],
-                    "Job Family": r["job_family"],
-                    "Seniority": r["seniority"],
-                    "Salary": r["salary_range"],
-                    "Missing Skills": " | ".join(r["missing_skills"]) or "None",
-                    "Source": "SHA-256 Cache" if r.get("cached") else r["provider"],
-                }
-                for i, r in enumerate(ranked)
-            ])
-            st.dataframe(leaderboard_df, use_container_width=True, hide_index=True)
+            if is_ab_mode:
+                ranked = sorted(run_results, key=lambda r: r["match_score"], reverse=True)
+                winner = ranked[0]
+                st.subheader("A/B Resume Variant Comparison Leaderboard")
+                st.success(
+                    f"**Winning Variant:** `{winner['resume_variant']}` with **{winner['match_score']}/100** "
+                    f"for **{winner['role_title']}** ({winner['job_family']})."
+                )
+                ab_df = pd.DataFrame([
+                    {
+                        "Rank": i + 1,
+                        "Resume Variant": r["resume_variant"],
+                        "Match Score": r["match_score"],
+                        "Missing Skills": " | ".join(r["missing_skills"]) or "None",
+                        "Score Reasoning": r["score_reasoning"],
+                        "Source": "SHA-256 Cache" if r.get("cached") else r["provider"],
+                    }
+                    for i, r in enumerate(ranked)
+                ])
+                st.dataframe(ab_df, use_container_width=True, hide_index=True)
+            else:
+                st.subheader("Batch Triage Leaderboard (Ranked by Match Score)")
+                ranked = sorted(run_results, key=lambda r: r["match_score"], reverse=True)
+                leaderboard_df = pd.DataFrame([
+                    {
+                        "Rank": i + 1,
+                        "Match Score": r["match_score"],
+                        "Role Title": r["role_title"],
+                        "Job Family": r["job_family"],
+                        "Seniority": r["seniority"],
+                        "Salary": r["salary_range"],
+                        "Missing Skills": " | ".join(r["missing_skills"]) or "None",
+                        "Source": "SHA-256 Cache" if r.get("cached") else r["provider"],
+                    }
+                    for i, r in enumerate(ranked)
+                ])
+                st.dataframe(leaderboard_df, use_container_width=True, hide_index=True)
 
 if st.session_state.history:
     latest = st.session_state.history[-1]
@@ -311,7 +390,9 @@ if st.session_state.history:
     m3.metric("Seniority", latest["seniority"])
     m4.metric("Salary", latest["salary_range"])
 
-    st.markdown(f"**Role:** {latest['role_title']}")
+    variant_tag = f" | **Resume Variant:** `{latest['resume_variant']}`" if latest.get("resume_variant") else ""
+    st.markdown(f"**Role:** {latest['role_title']}{variant_tag}")
+
     st.markdown(f"**Score Reasoning:** {latest['score_reasoning']}")
     st.markdown(f"**Tailored Pitch:** {latest['tailored_pitch']}")
 

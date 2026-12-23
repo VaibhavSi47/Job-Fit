@@ -3,6 +3,16 @@
 This document tracks architectural bottlenecks, security risks, and reliability issues identified during development, along with the production fixes applied at each stage.
 
 ---
+
+## Stage 13: Multi-Resume A/B Variant Testing
+
+### Issue 18: Single-Resume Evaluation Blind Spot for Multi-Track Candidates
+* **Stage Identified:** Stage 13 (Candidate Workflow & Positioning Audit)
+* **Severity:** Low-Medium (Decision Support & Conversion)
+* **Root Cause:** Engineers maintaining specialized resume variants (e.g., Backend/Systems vs. Applied AI/LLM) had to evaluate each version separately and manually compare scores across history rows.
+* **Applied Solution (`parsers.py` & `app.py`):** Added `parse_resume_variants()` (supporting 2–5 uploaded PDFs or `---`-separated text variants with custom labels) and a side-by-side **A/B Resume Variant Comparison Leaderboard** highlighting the highest-scoring resume version.
+
+---
 ## Stage 12: Batch Multi-Job Triage & Quota-Aware Pacing
 
 ### Issue 17: Sequential Single-Job Friction & Free-Tier RPM Burst Limits

@@ -9,6 +9,7 @@ from pypdf import PdfReader
 from schema import JobAnalysis
 
 MAX_BATCH_JOBS = 10
+MAX_RESUME_VARIANTS = 5
 
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 
@@ -150,6 +151,34 @@ def split_batch_jobs(raw_batch_text: str) -> list[str]:
             f"Batch limit exceeded ({len(cleaned)} jobs). Please submit at most {MAX_BATCH_JOBS} postings per batch."
         )
     return cleaned
+
+
+def parse_resume_variants(raw_variants_text: str) -> list[tuple[str, str]]:
+    """Splits text-based resume variants separated by '---' into (label, text) pairs."""
+    chunks = re.split(r"\n\s*---+\s*\n", raw_variants_text.strip())
+    cleaned = [c.strip() for c in chunks if c.strip()]
+    if len(cleaned) < 2:
+        raise ValueError(
+            "Provide at least 2 resume variants separated by '---' on its own line (or upload 2+ PDFs)."
+        )
+    if len(cleaned) > MAX_RESUME_VARIANTS:
+        raise ValueError(
+            f"Variant limit exceeded ({len(cleaned)} resumes). Compare at most {MAX_RESUME_VARIANTS} variants per run."
+        )
+
+    variants: list[tuple[str, str]] = []
+    for idx, chunk in enumerate(cleaned, start=1):
+        lines = chunk.splitlines()
+        first_line = lines[0].strip()
+        if first_line.lower().startswith("variant:") and len(lines) > 1:
+            label = first_line.split(":", 1)[1].strip() or f"Variant {idx}"
+            body = "\n".join(lines[1:]).strip()
+        else:
+            label = f"Variant {idx}"
+            body = chunk
+        if body:
+            variants.append((label, body))
+    return variants
 
 
 def sanitize_csv_cell(value: object) -> object:

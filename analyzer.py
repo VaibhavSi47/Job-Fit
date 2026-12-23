@@ -56,7 +56,8 @@ SYSTEM_PROMPT = (
     "Write `tailored_pitch` in exactly 2 concrete sentences: Sentence 1 maps the candidate's strongest verified project/skill "
     "to the role's primary technical need; Sentence 2 highlights domain adaptability or measurable impact without buzzwords.\n\n"
     "STEP 5 — EVIDENCE-LOCKED ATS BULLET REWRITES:\n"
-    "Generate 2 to 3 `resume_bullet_rewrites` that bridge verified experience from <resume> to high-priority keywords in <job_description>.\n"
+    "Generate 2 to 3 `resume_bullet_rewrites` strings that bridge verified experience from <resume> to high-priority keywords in <job_description>.\n"
+    "Format each string strictly as: '[Target Keyword] Rewritten bullet under 28 words (Source: exact resume evidence)'.\n"
     "STRICT GROUNDING & ANTI-HALLUCINATION RULES:\n"
     "1. Source Anchoring: Every bullet MUST map directly to a specific project, role, or skill explicitly present in <resume>.\n"
     "2. Zero Fabrication: NEVER invent metrics, percentages, team sizes, scale, or tools not stated in <resume>. "
@@ -118,6 +119,7 @@ def _call_provider(
     if parsed is None:
         raise ValueError("Model returned an empty structured response.")
 
+    parsed.match_score = max(0, min(100, parsed.match_score))
     usage = getattr(completion, "usage", None)
     return parsed, {
         "latency_sec": latency_sec,
@@ -143,6 +145,12 @@ def analyze_job(
         telemetry["actual_model"] = model
         return parsed, telemetry
     except APIStatusError as exc:
+        if exc.status_code == 400:
+            detail = getattr(exc, "message", str(exc))
+            raise RuntimeError(
+                f"Provider rejected the request (HTTP 400): {detail}. "
+                "Try switching API Provider (e.g., Groq) or verifying the Model ID."
+            ) from exc
         groq_cfg = PROVIDERS["Groq"]
         fallback_key = (groq_fallback_key or get_api_key("Groq")).strip()
 

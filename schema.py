@@ -2,18 +2,6 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-class BulletRewrite(BaseModel):
-    source_evidence: str = Field(
-        description="Exact project, role, or skill phrase from <resume> that this bullet is based on."
-    )
-    target_keyword: str = Field(
-        description="Exact keyword or requirement from <job_description> being addressed."
-    )
-    rewritten_bullet: str = Field(
-        description="Truthful, concise (<28 words) ATS-aligned resume bullet using only verified facts."
-    )
-
-
 class JobAnalysis(BaseModel):
     role_title: str = Field(description="Official job title from the posting.")
     job_family: str = Field(
@@ -43,16 +31,14 @@ class JobAnalysis(BaseModel):
         description="Brief 1-sentence justification for the match score citing exact skill and domain evidence."
     )
     match_score: int = Field(
-        ge=0,
-        le=100,
         description="Overall fit score from 0 to 100 anchored to the scoring rubric.",
     )
     tailored_pitch: str = Field(
         description="Exactly 2 concrete sentences mapping verified candidate experience to the role's primary technical need."
     )
-    resume_bullet_rewrites: list[BulletRewrite] = Field(
+    resume_bullet_rewrites: list[str] = Field(
         description=(
-            "2 to 3 truthful, ATS-aligned resume bullet upgrades that reframe the candidate's "
-            "existing verified projects/skills using terminology from the job posting without fabricating experience."
+            "2 to 3 truthful, ATS-aligned resume bullet upgrades formatted strictly as: "
+            "'[Target Keyword] Rewritten bullet under 28 words (Source: exact resume evidence)'."
         )
     )

@@ -36,10 +36,14 @@ STOPWORDS = {
 
 
 class _JobPageTextExtractor(HTMLParser):
-    """Strips navigation, scripts, styles, and footer boilerplate from HTML job pages."""
+    """Strips navigation, scripts, styles, forms, and footer boilerplate from HTML job pages."""
 
-    SKIP_TAGS = {"script", "style", "nav", "footer", "header", "aside", "noscript", "svg"}
+    SKIP_TAGS = {
+        "script", "style", "nav", "footer", "header", "aside",
+        "noscript", "svg", "form", "label", "select", "option", "button", "input", "textarea",
+    }
     BLOCK_TAGS = {"p", "div", "section", "article", "li", "h1", "h2", "h3", "h4", "br", "tr"}
+    CUTOFF_MARKERS = ("apply for this job", "submit application", "create a job alert")
 
     def __init__(self) -> None:
         super().__init__()
@@ -66,10 +70,15 @@ class _JobPageTextExtractor(HTMLParser):
 
     def get_clean_text(self) -> str:
         raw = "".join(self._chunks)
-        lines = [re.sub(r"[ \t]+", " ", line).strip() for line in raw.splitlines()]
-        non_empty = [line for line in lines if line]
-        return "\n".join(non_empty)
-
+        cleaned_lines: list[str] = []
+        for line in raw.splitlines():
+            normalized = re.sub(r"[ \t]+", " ", line).strip()
+            if not normalized:
+                continue
+            if any(marker in normalized.lower() for marker in self.CUTOFF_MARKERS):
+                break
+            cleaned_lines.append(normalized)
+        return "\n".join(cleaned_lines)
 
 def redact_pii(text: str) -> str:
     redacted = EMAIL_PATTERN.sub("[REDACTED_EMAIL]", text)

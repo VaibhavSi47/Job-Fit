@@ -4,6 +4,22 @@ This document tracks architectural bottlenecks, security risks, and reliability 
 
 ---
 
+## Stage 14: Live Production QA Fixes (Gemini Schema Compatibility & Form Stripping)
+
+### Issue 19: Gemini OpenAI-Compatibility Layer `HTTP 400` on Nested Sub-Models & Numeric Bounds
+* **Stage Identified:** Stage 14 (Live Production Testing on `jb-fit-ai.streamlit.app`)
+* **Severity:** High (Runtime Extraction Failure)
+* **Root Cause:** Gemini's `/v1beta/openai/` `chat.completions.parse` endpoint rejected nested `list[BulletRewrite]` sub-models and `ge`/`le` JSON schema constraints with `HTTP 400`.
+* **Applied Solution (`schema.py` & `analyzer.py`):** Flattened `resume_bullet_rewrites` to `list[str]` with structured inline formatting (`[Target Keyword] Bullet (Source: evidence)`), clamped `match_score` to `0..100` in Python, and surfaced detailed `HTTP 400` messages.
+
+### Issue 20: Application Form Boilerplate Polluting Fetched Greenhouse URLs
+* **Stage Identified:** Stage 14 (Live Production Testing on `jb-fit-ai.streamlit.app`)
+* **Severity:** Medium (Input Signal Noise)
+* **Root Cause:** `_JobPageTextExtractor` stripped `<nav>` and `<footer>` tags but left `<form>`, `<label>`, `<select>`, and `<option>` elements intact, appending file-upload and LinkedIn form fields to the job description.
+* **Applied Solution (`parsers.py`):** Added form-control tags to `SKIP_TAGS` and added `CUTOFF_MARKERS` (`"apply for this job"`, `"submit application"`) to truncate application forms cleanly.
+
+---
+
 ## Stage 13: Multi-Resume A/B Variant Testing
 
 ### Issue 18: Single-Resume Evaluation Blind Spot for Multi-Track Candidates

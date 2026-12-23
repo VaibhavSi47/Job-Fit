@@ -66,6 +66,8 @@ SYSTEM_PROMPT = (
     "4. Concise Engineering Style: Start with a strong active verb, keep each bullet under 28 words, and ban filler buzzwords ('spearheaded', 'synergized', 'passionate', 'cutting-edge')."
 )
 
+PROMPT_VERSION_HASH = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:8]
+
 
 def get_api_key(provider_name: str, st_secrets: dict | None = None) -> str:
     env_key = PROVIDERS[provider_name]["env_key"]
@@ -82,11 +84,16 @@ def _sanitize_block(text: str, max_chars: int = MAX_INPUT_CHARS) -> str:
 
 
 def compute_cache_key(resume_text: str, job_text: str, provider_name: str, model: str) -> str:
-    payload = f"{provider_name}|{model.strip()}|{_sanitize_block(resume_text)}|{_sanitize_block(job_text)}"
+    payload = (
+        f"{PROMPT_VERSION_HASH}|{provider_name}|{model.strip()}|"
+        f"{_sanitize_block(resume_text)}|{_sanitize_block(job_text)}"
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _call_provider(safe_resume: str, safe_job: str, api_key: str, base_url: str, model: str) -> tuple[JobAnalysis, dict]:
+def _call_provider(
+    safe_resume: str, safe_job: str, api_key: str, base_url: str, model: str
+) -> tuple[JobAnalysis, dict]:
     client = OpenAI(
         base_url=base_url,
         api_key=api_key,

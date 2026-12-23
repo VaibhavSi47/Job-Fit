@@ -6,8 +6,10 @@ from analyzer import PROVIDERS, analyze_job, compute_cache_key, get_api_key
 from parsers import (
     compute_lexical_overlap,
     extract_text_from_pdf,
+    extract_text_from_url,
     parse_session_snapshot,
     redact_pii,
+    sanitize_csv_cell,
     serialize_session_snapshot,
 )
 
@@ -23,10 +25,12 @@ if "history" not in st.session_state:
     st.session_state.history = []
 if "cache" not in st.session_state:
     st.session_state.cache = {}
+if "fetched_job_text" not in st.session_state:
+    st.session_state.fetched_job_text = ""
 
 st.title("AI Job-Fit & Schema Extraction Pipeline")
 st.caption(
-    "Upload a PDF resume (or paste text) and a job posting to extract strict "
+    "Upload a PDF resume (or paste text) and fetch or paste a job posting to extract strict "
     "Pydantic-validated JSON, score fit across any tech role, and export sanitized CSVs."
 )
 
@@ -145,11 +149,40 @@ with col1:
     )
 
 with col2:
-    st.markdown("**Job Posting**")
+    job_mode = st.radio(
+        "Job Posting Input Method",
+        ["Paste Text", "Fetch Job URL"],
+        horizontal=True,
+    )
+
+    if job_mode == "Fetch Job URL":
+        url_col, btn_col = st.columns([4, 1])
+        with url_col:
+            job_url = st.text_input(
+                "Job Posting URL",
+                placeholder="https://greenhouse.io... or company careers page",
+                label_visibility="collapsed",
+            )
+        with btn_col:
+            fetch_clicked = st.button("Fetch", use_container_width=True)
+
+        if fetch_clicked:
+            if not job_url.strip():
+                st.warning("Enter a job posting URL first.")
+            else:
+                with st.spinner("Fetching and stripping HTML boilerplate..."):
+                    try:
+                        cleaned = extract_text_from_url(job_url)
+                        st.session_state.fetched_job_text = cleaned
+                        st.success(f"Fetched {len(cleaned)} clean characters from URL.")
+                    except Exception as exc:
+                        st.error(str(exc))
+
     job_text = st.text_area(
         "Job Description",
-        height=295,
-        placeholder="Paste the job posting text here...",
+        value=st.session_state.fetched_job_text if job_mode == "Fetch Job URL" else "",
+        height=230 if job_mode == "Fetch Job URL" else 295,
+        placeholder="Paste the job posting text here (or fetch from a URL above)...",
     )
 
 if st.button("Analyze Fit", type="primary"):
@@ -253,3 +286,36 @@ if st.session_state.history:
 
     if show_raw_json:
         display_json = {k: v for k, v in latest.items() if k != "cache_key"}
+        st.json(display_json)
+
+    st.subheader("Exported Batch History")
+    export_rows = [{k: v for k, v in r.items() if k != "cache_key"} for r in st.session_state.history]
+    df = pd.DataFrame(export_rows)
+
+    for list_col in ["required_skills", "nice_to_have_skills", "missing_skills"]:
+        if list_col in df.columns:
+            df[list_col] = df[list_col].apply(
+                lambda v: " | ".join(v) if isinstance(v, list) else v
+            )
+
+    if "resume_bullet_rewrites" in df.columns:
+        df["resume_bullet_rewrites"] = df["resume_bullet_rewrites"].apply(
+            lambda v: " | ".join(
+                f"[{item['target_keyword']}] {item['rewritten_bullet']} (Source: {item['source_evidence']})"
+                if isinstance(item, dict)
+                else str(item)
+                for item in v
+            )
+            if isinstance(v, list)
+            else v
+        )
+
+    st.dataframe(df, use_container_width=True)
+
+    safe_df = df.map(sanitize_csv_cell)
+    st.download_button(
+        label="Download Sanitized CSV",
+        data=safe_df.to_csv(index=False).encode("utf-8"),
+        file_name="job_fit_results.csv",
+        mime="text/csv",
+    )

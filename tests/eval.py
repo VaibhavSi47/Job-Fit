@@ -4,8 +4,9 @@ from dotenv import load_dotenv
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from analyzer import PROVIDERS, analyze_job, get_api_key
+from analyzer import PROMPT_VERSION_HASH, PROVIDERS, analyze_job, compute_cache_key, get_api_key
 from parsers import (
+    _JobPageTextExtractor,
     compute_lexical_overlap,
     parse_session_snapshot,
     redact_pii,
@@ -16,7 +17,7 @@ from parsers import (
 load_dotenv()
 
 SAMPLE_RESUME = """
-Python & AI Engineer with 3 years of experience building REST APIs with FastAPI,
+Python & AI Engineer (2021 - 2024) with 3 years of experience building REST APIs with FastAPI,
 Postgres databases, Docker containers, Pydantic structured outputs, and LLM RAG pipelines.
 """
 
@@ -64,16 +65,52 @@ TEST_CASES = [
 
 
 def run_security_unit_checks() -> None:
-    sample_pii = "Jane Doe | jane.doe@example.com | +1 (555) 234-5678 | 123 Main Street"
+    sample_pii = (
+        "Jane Doe | 2021 - 2024 | jane.doe@example.com | "
+        "+1 (555) 234-5678 | 123 Main Street"
+    )
     scrubbed = redact_pii(sample_pii)
-    low_score, _ = compute_lexical_overlap("Python FastAPI Docker Postgres", "Registered Nurse ICU Pediatric Care")
-    high_score, _ = compute_lexical_overlap("Python FastAPI Docker Postgres", "Python FastAPI Backend Engineer")
-
-    assert low_score < 8 and high_score > low_score, f"Lexical gate failed: low={low_score}, high={high_score}"
+    assert "2021 - 2024" in scrubbed, f"Employment date range was corrupted: {scrubbed}"
     assert "[REDACTED_EMAIL]" in scrubbed, "Email redaction failed"
     assert "[REDACTED_PHONE]" in scrubbed, "Phone redaction failed"
     assert "[REDACTED_ADDRESS]" in scrubbed, "Address redaction failed"
+
     assert sanitize_csv_cell("=cmd|'/C calc'!A0").startswith("'="), "CSV formula sanitization failed"
+
+    low_score, _ = compute_lexical_overlap(
+        "Python FastAPI Docker Postgres", "Registered Nurse ICU Pediatric Care"
+    )
+    high_score, _ = compute_lexical_overlap(
+        "Python FastAPI Docker Postgres", "Python FastAPI Backend Engineer"
+    )
+    assert low_score < 8 and high_score > low_score, (
+        f"Lexical gate failed: low={low_score}, high={high_score}"
+    )
+
+    sample_html = """
+    <html>
+      <head><script>var secret = 1;</script><style>.nav{color:red}</style></head>
+      <body>
+        <nav>Home Careers Login</nav>
+        <main>
+          <h1>Senior Python Engineer</h1>
+          <p>Build scalable FastAPI services and PostgreSQL pipelines.</p>
+        </main>
+        <footer>Privacy Policy Terms</footer>
+      </body>
+    </html>
+    """
+    extractor = _JobPageTextExtractor()
+    extractor.feed(sample_html)
+    extracted_html = extractor.get_clean_text()
+    assert "Senior Python Engineer" in extracted_html, "Job title missing from HTML extraction"
+    assert "Home Careers Login" not in extracted_html, "Nav boilerplate not stripped"
+    assert "var secret" not in extracted_html, "Script tag not stripped"
+
+    assert len(PROMPT_VERSION_HASH) == 8, "Prompt version hash missing"
+    k1 = compute_cache_key("resume", "job", "Gemini (AI Studio)", "gemini-2.5-flash")
+    k2 = compute_cache_key("resume", "job", "Gemini (AI Studio)", "gemini-2.5-flash")
+    assert k1 == k2 and len(k1) == 64, "Deterministic SHA-256 cache key failed"
 
     sample_row = {
         "role_title": "Backend Engineer",
@@ -93,13 +130,16 @@ def run_security_unit_checks() -> None:
                 "rewritten_bullet": "Engineered Python REST APIs using FastAPI.",
             }
         ],
-        "cache_key": "abc123hash",
+        "cache_key": k1,
     }
-    snap_str = serialize_session_snapshot([sample_row], {"abc123hash": sample_row})
+    snap_str = serialize_session_snapshot([sample_row], {k1: sample_row})
     restored_hist, restored_cache = parse_session_snapshot(snap_str.encode("utf-8"))
-    assert len(restored_hist) == 1 and "abc123hash" in restored_cache, "Session snapshot round-trip failed"
+    assert len(restored_hist) == 1 and k1 in restored_cache, "Session snapshot round-trip failed"
 
-    print("Security & determinism unit checks passed (PII, CSV, lexical gate, JSON snapshot).\n")
+    print(
+        "Security & determinism unit checks passed "
+        "(PII + date preservation, CSV, lexical gate, HTML strip, cache hash, JSON snapshot).\n"
+    )
 
 
 def run_evals(provider_name: str = "Gemini (AI Studio)") -> None:

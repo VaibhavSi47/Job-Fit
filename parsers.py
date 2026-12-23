@@ -1,13 +1,21 @@
 import json
 import re
+from html.parser import HTMLParser
 from io import BytesIO
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
 from pypdf import PdfReader
 from schema import JobAnalysis
 
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+
+# Requires explicit international '+' prefix, parenthesized area code, or standard 10-digit grouping
+# so employment date ranges like "2021 - 2024" are never mistakenly redacted.
 PHONE_PATTERN = re.compile(
-    r"(?:(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{2,4}\)?[-.\s]?)?\d{3,4}[-.\s]?\d{4})"
+    r"(?<!\d)(?:\+\d{1,3}[-.\s]?)?(?:\(\d{2,4}\)[-.\s]?|\d{3}[-.\s])\d{3}[-.\s]\d{4}(?!\d)"
 )
+
 ADDRESS_PATTERN = re.compile(
     r"\b\d{1,5}\s+[A-Za-z0-9.\s]{2,30}\s+"
     r"(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|Court|Ct)\b\.?",
@@ -24,6 +32,42 @@ STOPWORDS = {
 }
 
 
+class _JobPageTextExtractor(HTMLParser):
+    """Strips navigation, scripts, styles, and footer boilerplate from HTML job pages."""
+
+    SKIP_TAGS = {"script", "style", "nav", "footer", "header", "aside", "noscript", "svg"}
+    BLOCK_TAGS = {"p", "div", "section", "article", "li", "h1", "h2", "h3", "h4", "br", "tr"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._skip_depth = 0
+        self._chunks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_lower = tag.lower()
+        if tag_lower in self.SKIP_TAGS:
+            self._skip_depth += 1
+        elif self._skip_depth == 0 and tag_lower in self.BLOCK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_lower = tag.lower()
+        if tag_lower in self.SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth == 0:
+            cleaned = data.strip()
+            if cleaned:
+                self._chunks.append(cleaned + " ")
+
+    def get_clean_text(self) -> str:
+        raw = "".join(self._chunks)
+        lines = [re.sub(r"[ \t]+", " ", line).strip() for line in raw.splitlines()]
+        non_empty = [line for line in lines if line]
+        return "\n".join(non_empty)
+
+
 def redact_pii(text: str) -> str:
     redacted = EMAIL_PATTERN.sub("[REDACTED_EMAIL]", text)
     redacted = PHONE_PATTERN.sub("[REDACTED_PHONE]", redacted)
@@ -35,9 +79,16 @@ def extract_text_from_pdf(file_bytes: bytes, auto_redact: bool = True) -> str:
     reader = PdfReader(BytesIO(file_bytes))
     pages = []
     for page in reader.pages:
-        text = page.extract_text() or ""
+        try:
+            text = page.extract_text(extraction_mode="layout") or ""
+        except TypeError:
+            text = page.extract_text() or ""
+
         if text.strip():
-            pages.append(text.strip())
+            # Collapse excessive horizontal layout spacing while preserving column line breaks
+            cleaned_lines = [re.sub(r"[ \t]{3,}", "  ", line).rstrip() for line in text.splitlines()]
+            pages.append("\n".join(line for line in cleaned_lines if line.strip()))
+
     extracted = "\n\n".join(pages).strip()
     if not extracted:
         raise ValueError(
@@ -45,6 +96,45 @@ def extract_text_from_pdf(file_bytes: bytes, auto_redact: bool = True) -> str:
             "Please paste the resume text manually."
         )
     return redact_pii(extracted) if auto_redact else extracted
+
+
+def extract_text_from_url(url: str, timeout: float = 12.0) -> str:
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("Please enter a valid http:// or https:// job posting URL.")
+
+    req = Request(
+        url.strip(),
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/html,application/xhtml+xml",
+        },
+    )
+    try:
+        with urlopen(req, timeout=timeout) as response:
+            content_type = response.headers.get("Content-Type", "")
+            if "text/html" not in content_type and "application/xhtml" not in content_type:
+                raise ValueError(f"URL returned unsupported content type: {content_type}")
+            html = response.read(500_000).decode("utf-8", errors="ignore")
+    except Exception as exc:
+        raise ValueError(
+            f"Could not fetch job URL ({exc}). Many job boards block automated requests—"
+            "switch to 'Paste Text' and copy-paste the posting directly."
+        ) from exc
+
+    parser = _JobPageTextExtractor()
+    parser.feed(html)
+    clean_text = parser.get_clean_text()
+
+    if len(clean_text) < 120:
+        raise ValueError(
+            "Page loaded with minimal readable text (likely JavaScript-rendered or login-walled). "
+            "Please switch to 'Paste Text' and paste the job description manually."
+        )
+    return clean_text
 
 
 def sanitize_csv_cell(value: object) -> object:
